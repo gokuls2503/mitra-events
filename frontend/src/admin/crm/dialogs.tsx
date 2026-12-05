@@ -7,7 +7,7 @@ import { fmtDate } from '@/shared/dates'
 import { prettyPhone } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
 import { DateField } from '@/shared/ui/DateField'
-import { SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
 import { Modal } from '@/shared/ui/Modal'
 import { MultiSelectField } from '@/shared/ui/MultiSelectField'
 
@@ -15,6 +15,9 @@ import { FormError } from '../kit'
 import { crm, useCrmMutation, useTeam, type Lead, type LeadStatus, type PhoneMatches } from './api'
 import { EVENT_TYPES, LEAD_SOURCES, LEAD_STATUSES } from './labels'
 import { MobileNumbers } from './MobileNumbers'
+import { fromEntries, type MobileEntry } from './phoneTags'
+import { VenueSelect } from './VenueSelect'
+import { VENUE_LIST_ID, VenueSuggestions } from './VenueSuggestions'
 
 // --- Status change -------------------------------------------------------------
 
@@ -44,7 +47,7 @@ export function StatusDialog({ lead, target, onClose }: { lead: Lead; target: Le
           />
         )}
         <TextAreaField label="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
-        {target === 'LOST' && <p className="text-xs text-stone-500">Pending follow-ups for this lead will be removed.</p>}
+        {(target === 'LOST' || target === 'CANCELLED') && <p className="text-xs text-stone-500">Pending follow-ups for this lead will be removed.</p>}
         <FormError error={mutation.error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
@@ -91,7 +94,7 @@ function NewLeadForm({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const { data: team } = useTeam()
   const mutation = useCrmMutation(crm.createLead)
-  const [mobiles, setMobiles] = useState([''])
+  const [mobiles, setMobiles] = useState<MobileEntry[]>([{ digits: '', tag: 'P' }])
   const [existing, setExisting] = useState<{ phone: string; found: PhoneMatches } | null>(null)
   const checked = useRef(new Set<string>())
   const { register, handleSubmit, control, watch } = useForm<NewLeadValues>({
@@ -104,7 +107,7 @@ function NewLeadForm({ onClose }: { onClose: () => void }) {
 
   // Each complete number is looked up once; a known client or lead opens a warning popup.
   useEffect(() => {
-    for (const digits of mobiles) {
+    for (const { digits } of mobiles) {
       if (!/^[6-9]\d{9}$/.test(digits) || checked.current.has(digits)) continue
       checked.current.add(digits)
       crm
@@ -118,9 +121,8 @@ function NewLeadForm({ onClose }: { onClose: () => void }) {
     mutation.mutate(
       {
         ...v,
-        phone: `+91${mobiles[0]}`,
-        // Emptied extra boxes are simply dropped.
-        extra_phones: mobiles.slice(1).filter(Boolean).map((d) => `+91${d}`),
+        // Emptied extra boxes are dropped, with their tags.
+        ...fromEntries(mobiles),
         source: v.source as Lead['source'],
         event_date: v.event_date || null,
         lost_reason: v.status === 'LOST' ? v.lost_reason : '',
@@ -146,9 +148,7 @@ function NewLeadForm({ onClose }: { onClose: () => void }) {
       <Controller
         control={control}
         name="event_types"
-        render={({ field }) => (
-          <MultiSelectField label={won ? 'Event type *' : 'Event type'} options={EVENT_TYPES} value={field.value} onChange={field.onChange} />
-        )}
+        render={({ field }) => <MultiSelectField label={won ? 'Event type *' : 'Event type'} options={EVENT_TYPES} value={field.value} onChange={field.onChange} />}
       />
       <Controller
         control={control}
@@ -165,7 +165,11 @@ function NewLeadForm({ onClose }: { onClose: () => void }) {
         )}
       />
       <TextField label="Decor team time" hint="When the decor team must arrive" type="time" {...register('setup_time')} />
-      <TextField label={won ? 'Venue / area *' : 'Venue / area'} required={won} {...register('venue')} />
+      <Controller
+        control={control}
+        name="venue"
+        render={({ field }) => <VenueSelect label={won ? 'Venue *' : 'Venue'} required={won} value={field.value ?? ''} onChange={field.onChange} />}
+      />
       <div className="grid grid-cols-2 gap-3">
         <TextField label="Guests" type="number" min={1} {...register('guest_count')} />
         <TextField label="Budget (₹)" type="number" min={0} {...register('budget')} />
@@ -342,7 +346,7 @@ function ConvertForm({ lead, onClose }: { lead: Lead; onClose: () => void }) {
         />
         <TextField label="Handover time" hint="When the decor is handed over to the client" type="time" {...register('start_time')} />
         <TextField label="Coordinator" placeholder="Type the coordinator's name" {...register('coordinator_text')} />
-        <TextField label="Coordinator number" type="tel" placeholder="98765 43210" {...register('coordinator_phone')} />
+        <TextField label="Coordinator number" {...PHONE_INPUT} placeholder="98765 43210" {...register('coordinator_phone')} />
         <Controller
           control={control}
           name="setup_date"
@@ -351,7 +355,8 @@ function ConvertForm({ lead, onClose }: { lead: Lead; onClose: () => void }) {
           )}
         />
         <TextField label="Decoration start time" type="time" {...register('setup_time')} />
-        <TextField label="Venue *" required {...register('venue')} />
+        <TextField label="Venue *" required list={VENUE_LIST_ID} autoComplete="off" {...register('venue')} />
+        <VenueSuggestions />
         <Controller
           control={control}
           name="coordinator"
@@ -370,12 +375,26 @@ function ConvertForm({ lead, onClose }: { lead: Lead; onClose: () => void }) {
       </fieldset>
       <fieldset className="grid gap-4 border-t border-stone-100 pt-4 sm:grid-cols-2">
         <legend className="mb-2 text-sm font-semibold text-stone-800">
-          Client {lead.client ? <span className="font-normal text-stone-500">(existing — {lead.client_name})</span> : <span className="font-normal text-stone-500">(new, from {lead.phone})</span>}
+          Client{' '}
+          {lead.client ? (
+            <span className="font-normal text-stone-500">(existing — {lead.client_name})</span>
+          ) : (
+            <span className="font-normal text-stone-500">(new, from {lead.phone})</span>
+          )}
         </legend>
         <TextField label="Client name" {...register('client_name')} />
         <TextField label="Client email" type="email" {...register('client_email')} />
         <TextAreaField label="Billing address" rows={2} {...register('client_address')} />
-        <TextField label="GSTIN (business clients)" maxLength={15} {...register('client_gstin')} />
+        <TextField
+          label="GSTIN (business clients)"
+          maxLength={15}
+          placeholder="33AABCU9603R1ZU"
+          hint="Leave blank for individuals."
+          autoCapitalize="characters"
+          spellCheck={false}
+          className="[&_input]:uppercase"
+          {...register('client_gstin')}
+        />
       </fieldset>
       <FormError error={mutation.error} />
       <div className="flex justify-end gap-2">

@@ -10,6 +10,7 @@ const LEAD_STATUS_STYLE: Record<LeadStatus, string> = {
   NEGOTIATION: 'bg-orange-100 text-orange-800',
   WON: 'bg-green-100 text-green-800',
   LOST: 'bg-stone-200 text-stone-600',
+  CANCELLED: 'bg-rose-100 text-rose-800',
 }
 
 const BOOKING_STATUS_STYLE: Record<BookingStatus, string> = {

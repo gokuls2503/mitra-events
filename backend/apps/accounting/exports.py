@@ -1,4 +1,5 @@
 import io
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,7 +23,8 @@ def xlsx_response(filename: str, title: str, subtitle: str, columns: list[str], 
     """One-sheet spreadsheet: title, subtitle, header row, data, optional bold totals row."""
     wb = Workbook()
     ws = wb.active
-    ws.title = title[:31]
+    # Excel refuses these in a sheet name (and "Ledger: …" always has a colon); 31 characters at most.
+    ws.title = re.sub(r"[:\\/?*\[\]]", " ", title).strip()[:31].strip() or "Sheet"
     company = CompanyProfile.load()
     ws.append([company.legal_name])
     ws.append([title])
@@ -50,11 +52,19 @@ def xlsx_response(filename: str, title: str, subtitle: str, columns: list[str], 
             if isinstance(c.value, float):
                 c.number_format = INR_FORMAT
     ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
+    # Typed text such as a client named "=HYPERLINK(...)" must never become a live formula in Excel.
+    # Nothing here writes real formulas, so every formula cell is user text: store it as plain text.
+    for sheet_row in ws.iter_rows():
+        for c in sheet_row:
+            if c.data_type == "f":
+                c.data_type = "s"
 
     buf = io.BytesIO()
     wb.save(buf)
     response = HttpResponse(buf.getvalue(), content_type=XLSX)
-    response["Content-Disposition"] = f'attachment; filename="{filename}.xlsx"'
+    # Plain letters, digits and dashes: a ledger name can hold quotes, slashes or "—".
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", filename).strip("-") or "export"
+    response["Content-Disposition"] = f'attachment; filename="{safe}.xlsx"'
     return response
 
 
@@ -120,11 +130,21 @@ def document_photos(doc, kind: str, lead) -> list[str]:
     from .models import QuotationImage
 
     if kind == "quotation":
-        own = [Path(i.image.path).as_uri() for i in doc.images.all() if i.image and Path(i.image.path).exists()]
+        own = [Path(i.image.path).as_uri() for i in doc.images.all() if i.kind == QuotationImage.Kind.MAIN and i.image and Path(i.image.path).exists()]
         if own:
             return own[: QuotationImage.MAX_PER_QUOTATION]
     photo = reference_photo(lead)
     return [photo] if photo else []
+
+
+def garland_photos(doc, kind: str) -> list[str]:
+    """A quotation's garland photos, printed in their own block under the other photos."""
+    from .models import QuotationImage
+
+    if kind != "quotation":
+        return []
+    own = [Path(i.image.path).as_uri() for i in doc.images.all() if i.kind == QuotationImage.Kind.GARLAND and i.image and Path(i.image.path).exists()]
+    return own[: QuotationImage.MAX_PER_QUOTATION]
 
 
 def photo_rows(photos: list[str]) -> list[list[str]]:
@@ -145,7 +165,7 @@ def letterpad_context(doc, kind: str) -> dict:
     if kind == "invoice" and doc.billing_name:
         name, phone = doc.billing_name, doc.billing_phone or doc.client.phone
     else:
-        name, phone = doc.client.name, doc.client.phone
+        name, phone = doc.client.name, doc.phone or doc.client.phone
 
     # Quotations only: the event type picked on the quotation, else the booking's or lead's
     # (all of them, e.g. "Engagement, Reception"). Invoices print as before.
@@ -179,6 +199,7 @@ def letterpad_context(doc, kind: str) -> dict:
         "venue": venue,
         "event_dates": dates,
         "photo_rows": photo_rows(document_photos(doc, kind, lead)),
+        "garland_rows": photo_rows(garland_photos(doc, kind)),
         "doc_date": dmy(doc.invoice_date if kind == "invoice" else doc.date),
         "second_date": dmy(doc.due_date if kind == "invoice" else doc.valid_until),
         "payments": payments,
@@ -206,4 +227,48 @@ def document_context(doc, kind: str) -> dict:
         "amount_words": calc.amount_in_words(doc.total),
         "place_of_supply": f"{doc.place_of_supply} - {STATE_NAMES.get(doc.place_of_supply, '')}",
         **letterpad_context(doc, kind),
+    }
+
+
+PAGE_WIDTH_CM = 17.0  # the quotation's content width (A4 less margins and the row number)
+PHOTO_GAP_CM = 0.2
+
+
+def photo_style(entry, count: int) -> str:
+    """Inline size for a row's photos when the owner set one; shrunk evenly (keeping the shape)
+    when that many photos side by side would be wider than the page."""
+    if not count or entry.photo_width is None or entry.photo_height is None:
+        return ""
+    width, height = float(entry.photo_width), float(entry.photo_height)
+    room = PAGE_WIDTH_CM - PHOTO_GAP_CM * (count - 1)
+    if width * count > room:
+        scale = room / (width * count)
+        width, height = width * scale, height * scale
+    return f"width: {width:.2f}cm; height: {height:.2f}cm;"
+
+
+def quotation_context(q) -> dict:
+    """The quotation layout (pdf/quotation.html): From the company, To the client, venue and
+    event in the middle, then the rows. Quotations still in the older line format print those lines."""
+    company = CompanyProfile.load()
+    booking = q.booking
+    lead = q.lead or (booking.lead if booking and booking.lead_id else None)
+    if booking is None and lead is not None:
+        booking = getattr(lead, "booking", None)
+    source = booking or lead
+    rows = []
+    for e in q.entries.all():
+        photos = [Path(f.path).as_uri() for f in e.photos if Path(f.path).exists()]
+        rows.append({"photos": photos, "description": e.description, "rate": e.rate, "photo_style": photo_style(e, len(photos))})
+    if not rows:
+        rows = [{"photos": [], "description": i.description, "rate": i.taxable_amount or None} for i in q.items.all()]
+    return {
+        "doc": q,
+        "rows": rows,
+        "from_phones": " | ".join(local_phone(p) for p in (company.phone, company.alt_phone) if p),
+        "party_name": q.client.name,
+        "party_phone": local_phone(q.phone or q.client.phone),
+        "venue": q.venue or (source.venue if source else ""),
+        "event_type": q.event_types_label or (source.event_types_label if source else ""),
+        "event_dates": event_dates(source.event_date, source.end_date) if source else "",
     }

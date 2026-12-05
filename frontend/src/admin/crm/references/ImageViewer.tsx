@@ -135,12 +135,14 @@ function ViewerControls({ leadId, image, canWrite, onRemoved }: { leadId: number
         </Button>
       </form>
       <div className="flex flex-wrap gap-2">
-        <button
-          onClick={() => update.mutate({ id: image.id, section: other }, { onSuccess: onRemoved })}
-          className="inline-flex h-11 items-center gap-2 rounded-lg bg-white/10 px-3 text-sm hover:bg-white/20"
-        >
-          <ArrowRightLeft className="size-4" /> Move to {other === 'stage' ? 'Stage' : 'Design'}
-        </button>
+        {image.section !== 'garland' && (
+          <button
+            onClick={() => update.mutate({ id: image.id, section: other }, { onSuccess: onRemoved })}
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-white/10 px-3 text-sm hover:bg-white/20"
+          >
+            <ArrowRightLeft className="size-4" /> Move to {other === 'stage' ? 'Stage' : 'Design'}
+          </button>
+        )}
         {image.section === 'design' && (
           <button
             onClick={() => update.mutate({ id: image.id, source: image.source === 'client' ? 'ours' : 'client' })}

@@ -21,9 +21,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Restore the session from the refresh cookie on page load.
   useEffect(() => {
     setSessionExpiredHandler(clearSession)
+    // The refresh reply already carries the user, so no separate /auth/me/ call.
     refreshAccessToken()
-      .then(() => api.get<AuthUser>('/auth/me/'))
-      .then((res) => setUser(res.data))
+      .then((session) => setUser(session.user))
       .catch(() => setUser(null))
       .finally(() => setLoading(false))
   }, [clearSession])

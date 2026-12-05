@@ -1,11 +1,12 @@
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 
-from apps.core.models import AuditedModel, TimeStampedModel
+from apps.core.models import AuditedModel, LowercaseEmailMixin, TimeStampedModel
 
 
-class Vendor(AuditedModel):
+class Vendor(LowercaseEmailMixin, AuditedModel):
     """Outside suppliers Mitra works with: florists, lighting, sound, catering…"""
 
     class Category(models.TextChoices):
@@ -26,9 +27,9 @@ class Vendor(AuditedModel):
     phone = models.CharField(max_length=16)
     alt_phone = models.CharField(max_length=16, blank=True)
     email = models.EmailField(blank=True)
-    address = models.TextField(blank=True)
+    address = models.TextField(max_length=500, blank=True)
     gstin = models.CharField("GSTIN", max_length=15, blank=True)
-    notes = models.TextField(blank=True)
+    notes = models.TextField(max_length=2000, blank=True)
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -55,7 +56,7 @@ class EventAssignment(AuditedModel):
     role = models.CharField(max_length=120, help_text='e.g. "Stage decor lead", "Mandap flowers", "Sound system"')
     report_time = models.TimeField(null=True, blank=True, help_text="When they must be at the venue")
     agreed_cost = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True, help_text="What we pay this vendor for the event"
+        max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)], help_text="What we pay this vendor for the event"
     )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     notes = models.CharField(max_length=300, blank=True)
@@ -88,7 +89,7 @@ class Task(TimeStampedModel):
         DONE = "DONE", "Done"
 
     title = models.CharField(max_length=200)
-    description = models.TextField(blank=True)
+    description = models.TextField(max_length=2000, blank=True)
     booking = models.ForeignKey("crm.Booking", null=True, blank=True, on_delete=models.CASCADE, related_name="tasks")
     assigned_to = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="tasks"

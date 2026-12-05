@@ -56,6 +56,13 @@ export function toISODate(d: Date): string {
 
 export const todayISO = () => toISODate(new Date())
 
+/** '2026-11-25' + 90 → '2027-02-23'. */
+export function addDaysISO(iso: string, days: number): string {
+  const d = parseDate(iso)
+  d.setDate(d.getDate() + days)
+  return toISODate(d)
+}
+
 export const fmtDate = (iso: string | null | undefined) => (iso ? dateFmt.format(iso.length === 10 ? parseDate(iso) : new Date(iso)) : '—')
 export const fmtShortDate = (iso: string) => shortDateFmt.format(iso.length === 10 ? parseDate(iso) : new Date(iso))
 export const fmtDateTime = (iso: string | null | undefined) => (iso ? dateTimeFmt.format(new Date(iso)) : '—')

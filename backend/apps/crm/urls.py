@@ -7,6 +7,7 @@ router = DefaultRouter()
 router.include_root_view = False
 router.register("crm/leads", views.LeadViewSet, basename="lead")
 router.register("crm/clients", views.ClientViewSet, basename="client")
+router.register("crm/venues", views.VenueViewSet, basename="venue")
 router.register("crm/follow-ups", views.FollowUpViewSet, basename="follow-up")
 router.register("crm/bookings", views.BookingViewSet, basename="booking")
 router.register("crm/lead-images", references_api.LeadImageViewSet, basename="lead-image")

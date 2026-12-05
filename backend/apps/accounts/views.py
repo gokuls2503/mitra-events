@@ -1,4 +1,9 @@
+import datetime
+import hashlib
+
 from django.conf import settings
+from django.core.cache import cache
+from django.utils import timezone
 from django.contrib.auth.models import update_last_login
 from rest_framework import generics, status, viewsets
 from rest_framework.exceptions import ValidationError
@@ -7,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.core.permissions import IsOwner
@@ -33,8 +39,25 @@ def _set_refresh_cookie(response, refresh_token):
     )
 
 
+def end_other_sessions(user):
+    """Revoke every refresh token the user holds, so other devices are logged out."""
+    for token in OutstandingToken.objects.filter(user=user).exclude(blacklistedtoken__isnull=False):
+        BlacklistedToken.objects.get_or_create(token=token)
+
+
 def _clear_refresh_cookie(response):
     response.delete_cookie(settings.REFRESH_COOKIE_NAME, path=settings.REFRESH_COOKIE_PATH)
+
+
+# Per account, on top of the per-IP limit: after this many wrong passwords for one email the
+# account is locked for LOCKOUT_SECONDS, whoever is trying and from wherever. Counted for any
+# email, real or not, so the reply never reveals which accounts exist.
+MAX_FAILED_LOGINS = 5
+LOCKOUT_SECONDS = 15 * 60
+
+
+def _failures_key(email: str) -> str:
+    return "login-fail:" + hashlib.sha256(email.strip().lower().encode()).hexdigest()
 
 
 class LoginView(APIView):
@@ -46,8 +69,22 @@ class LoginView(APIView):
     throttle_scope = "login"
 
     def post(self, request):
+        key = _failures_key(str(request.data.get("email") or ""))
+        if cache.get(key, 0) >= MAX_FAILED_LOGINS:
+            return Response(
+                {"detail": "Too many wrong passwords for this account. Try again in 15 minutes."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
         serializer = LoginSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            if "non_field_errors" in serializer.errors:  # a wrong password, not a blank form
+                cache.add(key, 0, LOCKOUT_SECONDS)
+                try:
+                    cache.incr(key)
+                except ValueError:  # expired between add and incr
+                    cache.set(key, 1, LOCKOUT_SECONDS)
+            raise ValidationError(serializer.errors)
+        cache.delete(key)
         user = serializer.validated_data["user"]
         refresh = RefreshToken.for_user(user)
         update_last_login(None, user)
@@ -55,6 +92,20 @@ class LoginView(APIView):
         response = Response({"access": str(refresh.access_token), "user": MeSerializer(user).data})
         _set_refresh_cookie(response, refresh)
         return response
+
+
+# Two tabs can renew at the same moment with the same cookie: one wins and rotates it, the other is
+# refused. The refused reply must not delete the cookie (the winner's new one would go with it), and
+# says "rotated" so the browser retries once with the newer cookie.
+ROTATION_GRACE = datetime.timedelta(seconds=60)
+
+
+def _just_rotated(raw: str) -> bool:
+    try:
+        jti = RefreshToken(raw, verify=False)["jti"]
+    except (TokenError, KeyError):
+        return False
+    return BlacklistedToken.objects.filter(token__jti=jti, blacklisted_at__gte=timezone.now() - ROTATION_GRACE).exists()
 
 
 class RefreshView(APIView):
@@ -70,6 +121,8 @@ class RefreshView(APIView):
             user = User.objects.get(pk=old["user_id"], is_active=True)
             old.blacklist()
         except (TokenError, User.DoesNotExist, KeyError):
+            if _just_rotated(raw):
+                return Response({"detail": "Session renewed in another tab.", "code": "rotated"}, status=status.HTTP_401_UNAUTHORIZED)
             response = Response({"detail": "Session expired."}, status=status.HTTP_401_UNAUTHORIZED)
             _clear_refresh_cookie(response)
             return response
@@ -112,7 +165,11 @@ class ChangePasswordView(APIView):
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data["new_password"])
         request.user.save(update_fields=["password"])
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        # Log out every other device, then give this browser a fresh session.
+        end_other_sessions(request.user)
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        _set_refresh_cookie(response, RefreshToken.for_user(request.user))
+        return response
 
 
 class UserViewSet(viewsets.ModelViewSet):
@@ -135,6 +192,9 @@ class UserViewSet(viewsets.ModelViewSet):
         ):
             raise ValidationError("You cannot deactivate yourself or change your own role.")
         serializer.save()
+        # A password reset or deactivation logs that person out everywhere.
+        if serializer.validated_data.get("password") or serializer.validated_data.get("is_active") is False:
+            end_other_sessions(user)
 
 
 class TeamView(generics.ListAPIView):

@@ -145,7 +145,9 @@ function LedgerForm({ ledger, onDone }: { ledger?: Ledger; onDone: () => void })
       {group?.name === 'Bank Accounts' && (
         <TextField label="Account no. / IFSC" value={f.bank_details} onChange={(e) => setF({ ...f, bank_details: e.target.value })} />
       )}
-      <CheckboxField label="Active" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />
+      {!ledger?.is_system && (
+        <CheckboxField label="Active" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />
+      )}
       <FormError error={save.error ?? remove.error} />
       <div className="flex items-center justify-end gap-2">
         {ledger && !ledger.is_system && (

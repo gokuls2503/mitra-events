@@ -169,7 +169,7 @@ function VoucherForm({ onDone }: { onDone: () => void }) {
     >
       <div className="grid gap-4 sm:grid-cols-3">
         <SelectField label="Voucher type" options={VOUCHER_TYPES.filter((t) => t.manual)} value={type} onChange={(e) => setType(e.target.value as VoucherType)} />
-        <DateField label="Date" required value={date} onChange={setDate} />
+        <DateField label="Date" required value={date} max={todayISO()} onChange={setDate} />
         <TextField label="Narration" value={narration} onChange={(e) => setNarration(e.target.value)} />
       </div>
       {HINTS[type] && <p className="rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand-900">{HINTS[type]}</p>}

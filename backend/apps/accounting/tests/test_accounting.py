@@ -31,7 +31,7 @@ def api(u):
 @pytest.fixture
 def setup(db):
     profile = CompanyProfile.load()
-    profile.gstin = "33AAAAA0000A1Z5"
+    profile.gstin = "33AAAAA0000A1Z9"
     profile.save()
     return {
         "owner": user(Role.OWNER),
@@ -213,6 +213,29 @@ class TestQuotations:
         assert res.status_code == 201 and res.data["status"] == "DRAFT" and res.data["total"] == "59000.00"
         assert Quotation.objects.get().status == Quotation.Status.INVOICED
         assert c.post(f"/api/v1/accounts/quotations/{Quotation.objects.get().pk}/convert/").status_code == 400
+
+    def test_document_phone_is_editable_without_changing_client(self, setup):
+        from apps.accounting.exports import letterpad_context
+
+        c = api(setup["manager"])
+        line = [{"description": "Mandap", "quantity": "1", "rate": "50000", "tax_rate": "18"}]
+        res = c.post("/api/v1/accounts/quotations/", {"client": setup["client"].pk, "phone": "98400 11223", "items": line}, format="json")
+        assert res.status_code == 201, res.data
+        assert res.data["phone"] == "+919840011223" and res.data["client_phone"] == "+919876543210"
+        q = Quotation.objects.get(pk=res.data["id"])
+        assert letterpad_context(q, "quotation")["party_phone"] == "9840011223"
+        setup["client"].refresh_from_db()
+        assert setup["client"].phone == "+919876543210"  # the client record is untouched
+        # Bad numbers are refused; blank goes back to the client's own number.
+        assert c.patch(f"/api/v1/accounts/quotations/{q.pk}/", {"phone": "12345", "items": line}, format="json").status_code == 400
+        res = c.patch(f"/api/v1/accounts/quotations/{q.pk}/", {"phone": "", "items": line}, format="json")
+        assert res.status_code == 200 and res.data["phone"] == ""
+        assert letterpad_context(Quotation.objects.get(pk=q.pk), "quotation")["party_phone"] == "9876543210"
+        # The number carries to the invoice and is frozen on it at issue.
+        q.phone = "+919840011223"
+        q.save()
+        inv = services.issue_invoice(services.quotation_to_invoice(q))
+        assert inv.phone == "+919840011223" and inv.billing_phone == "+919840011223"
 
     def test_cancelling_invoice_reopens_quotation(self, setup):
         q = services.save_quotation(client=setup["client"], items=[item()])
@@ -472,7 +495,7 @@ class TestVouchersAndReports:
         assert tb["opening_difference"] == {"amount": D("1000"), "side": "Dr"}
 
     def test_gst_summary_nets_input_against_output(self, setup):
-        b2b = Client.objects.create(name="Acme", phone="+919000000002", gstin="33ABCDE1234F1Z5")
+        b2b = Client.objects.create(name="Acme", phone="+919000000002", gstin="33ABCDE1234F1Z7")
         issued_invoice(b2b, items=[item(rate="100000")])  # CGST 9000, SGST 9000
         issued_invoice(setup["client"], items=[item(rate="10000")], place="29")  # IGST 1800
         services.save_expense(date=TODAY, expense_ledger=Ledger.objects.get(name="Vendor Charges"), description="x", amount=D("20000"), tax_rate=D("18"), paid_from=setup["cash"])
@@ -527,12 +550,12 @@ class TestPermissions:
 
     def test_settings_validate_gstin_against_state(self, setup):
         c = api(setup["accountant"])
-        assert c.patch("/api/v1/accounts/settings/", {"gstin": "29ABCDE1234F1Z5"}, format="json").status_code == 400
-        res = c.patch("/api/v1/accounts/settings/", {"gstin": "33abcde1234f1z5", "bank_name": "SBI", "invoice_prefix": "mem"}, format="json")
-        assert res.status_code == 200 and res.data["gstin"] == "33ABCDE1234F1Z5" and res.data["invoice_prefix"] == "MEM"
+        assert c.patch("/api/v1/accounts/settings/", {"gstin": "29ABCDE1234F1ZW"}, format="json").status_code == 400
+        res = c.patch("/api/v1/accounts/settings/", {"gstin": "33abcde1234f1z7", "bank_name": "SBI", "invoice_prefix": "mem"}, format="json")
+        assert res.status_code == 200 and res.data["gstin"] == "33ABCDE1234F1Z7" and res.data["invoice_prefix"] == "MEM"
 
     def test_accountant_can_edit_client_billing(self, setup):
-        res = api(setup["accountant"]).patch(f"/api/v1/crm/clients/{setup['client'].pk}/", {"gstin": "33ABCDE1234F1Z5"}, format="json")
+        res = api(setup["accountant"]).patch(f"/api/v1/crm/clients/{setup['client'].pk}/", {"gstin": "33ABCDE1234F1Z7"}, format="json")
         assert res.status_code == 200
 
     def test_event_summary_counts_split_receipts_once(self, setup):
@@ -642,3 +665,72 @@ class TestQuotationImages:
         from apps.accounting import exports
 
         assert [len(row) for row in exports.photo_rows(list("abcde")[:count])] == rows
+
+
+class TestDocumentDateOrder:
+    """'Valid until' and the due date can't fall before the document's own date."""
+
+    LINE = [{"description": "Mandap", "quantity": "1", "rate": "1000", "tax_rate": "18"}]
+
+    def test_quotation_valid_until(self, setup):
+        c = api(setup["manager"])
+        day = TODAY
+        base = {"client": setup["client"].pk, "date": str(day), "items": self.LINE}
+        res = c.post("/api/v1/accounts/quotations/", {**base, "valid_until": str(day - datetime.timedelta(days=1))}, format="json")
+        assert res.status_code == 400 and "valid_until" in res.data
+        assert not Quotation.objects.exists()
+        # Same day and later are fine; blank gets the default validity.
+        assert c.post("/api/v1/accounts/quotations/", {**base, "valid_until": str(day)}, format="json").status_code == 201
+        res = c.post("/api/v1/accounts/quotations/", base, format="json")
+        assert res.status_code == 201 and res.data["valid_until"] > str(day)
+        # Editing: moving either date so they cross is refused.
+        qid = res.data["id"]
+        res = c.patch(f"/api/v1/accounts/quotations/{qid}/", {"date": str(day + datetime.timedelta(days=30)), "items": self.LINE}, format="json")
+        assert res.status_code == 400 and "valid_until" in res.data
+
+    def test_invoice_due_date(self, setup):
+        c = api(setup["accountant"])
+        base = {"client": setup["client"].pk, "invoice_date": str(TODAY), "items": self.LINE}
+        res = c.post("/api/v1/accounts/invoices/", {**base, "due_date": str(TODAY - datetime.timedelta(days=3))}, format="json")
+        assert res.status_code == 400 and "due_date" in res.data
+        res = c.post("/api/v1/accounts/invoices/", {**base, "due_date": str(TODAY + datetime.timedelta(days=3))}, format="json")
+        assert res.status_code == 201
+        res = c.patch(f"/api/v1/accounts/invoices/{res.data['id']}/", {"due_date": str(TODAY - datetime.timedelta(days=1)), "items": self.LINE}, format="json")
+        assert res.status_code == 400 and "due_date" in res.data
+
+
+@pytest.mark.django_db
+class TestGarlandQuotationImages:
+    @pytest.fixture(autouse=True)
+    def media(self, settings, tmp_path):
+        settings.MEDIA_ROOT = tmp_path
+
+    def test_five_garland_images_counted_separately(self, setup):
+        from apps.accounting import exports
+
+        q = services.save_quotation(client=setup["client"], items=[item()])
+        c = api(setup["manager"])
+        url = f"/api/v1/accounts/quotations/{q.pk}/images/"
+        for _ in range(5):
+            assert c.post(url, {"image": _jpeg()}, format="multipart").status_code == 201
+        for _ in range(5):
+            res = c.post(url, {"image": _jpeg(), "kind": "garland"}, format="multipart")
+            assert res.status_code == 201 and res.data["kind"] == "garland"
+        sixth = c.post(url, {"image": _jpeg(), "kind": "garland"}, format="multipart")
+        assert sixth.status_code == 400 and "garland images" in str(sixth.data)
+        assert c.post(url, {"image": _jpeg(), "kind": "other"}, format="multipart").status_code == 400
+
+        kinds = [i["kind"] for i in c.get(f"/api/v1/accounts/quotations/{q.pk}/").data["images"]]
+        assert kinds.count("main") == 5 and kinds.count("garland") == 5
+        assert len(exports.document_photos(q, "quotation", None)) == 5
+        assert len(exports.garland_photos(q, "quotation")) == 5
+        res = c.get(f"/api/v1/accounts/quotations/{q.pk}/pdf/")
+        assert res.status_code == 200 and res.content[:4] == b"%PDF"
+
+    def test_only_garland_images_do_not_replace_lead_photo(self, setup):
+        from apps.accounting import exports
+
+        q = services.save_quotation(client=setup["client"], items=[item()])
+        api(setup["manager"]).post(f"/api/v1/accounts/quotations/{q.pk}/images/", {"image": _jpeg(), "kind": "garland"}, format="multipart")
+        assert exports.document_photos(q, "quotation", None) == []
+        assert exports.garland_photos(q, "invoice") == []

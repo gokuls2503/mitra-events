@@ -331,3 +331,35 @@ class TestSaveToMaterials:
         item = LeadItem.objects.create(lead=lead, name="Plates", unit="nos", qty=D("1"), rate=D("1"))
         assert api(team["staff"]).post(self.url(item), {"category": "other"}, format="json").status_code == 403
         assert not MaterialCatalog.objects.exists()
+
+
+class TestGarland:
+    def test_garland_items_are_a_separate_list(self, team, lead):
+        c = api(team["staff"])
+        items_url = f"/api/v1/crm/leads/{lead.pk}/items/"
+        c.post(items_url, {"name": "Chairs", "unit": "nos", "qty": "100", "rate": "15"}, format="json")
+        res = c.post(items_url, {"section": "garland", "name": "Rose garland", "unit": "nos", "qty": "2", "rate": "1500"}, format="json")
+        assert res.status_code == 201, res.data
+        assert res.data["section"] == "garland"
+
+        regular = c.get(items_url).data
+        garland = c.get(items_url, {"section": "garland"}).data
+        assert [i["name"] for i in regular["items"]] == ["Chairs"]
+        assert regular["total"] == D("1500.00")
+        assert [i["name"] for i in garland["items"]] == ["Rose garland"]
+        assert garland["total"] == D("3000.00")
+        assert c.get(items_url, {"section": "nope"}).status_code == 400
+
+    def test_item_cannot_move_between_lists(self, team, lead):
+        item = LeadItem.objects.create(lead=lead, name="Jasmine", unit="kg", qty=1, rate=100, section="garland")
+        res = api(team["staff"]).patch(f"/api/v1/crm/lead-items/{item.pk}/", {"section": "items", "qty": "3"}, format="json")
+        assert res.status_code == 200, res.data
+        item.refresh_from_db()
+        assert (item.section, item.qty) == ("garland", D("3"))
+
+    def test_garland_photos(self, team, lead):
+        c = api(team["staff"])
+        res = upload(c, lead, section="garland", source="client")
+        assert res.status_code == 201, res.data
+        assert (res.data["section"], res.data["source"]) == ("garland", "ours")
+        assert [i["id"] for i in c.get(f"/api/v1/crm/leads/{lead.pk}/images/", {"section": "garland"}).data] == [res.data["id"]]

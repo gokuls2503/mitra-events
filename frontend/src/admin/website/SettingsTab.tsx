@@ -6,7 +6,7 @@ import type { SiteSettings } from '@/public/api'
 import { PAGE_HEROES } from '@/public/components/PageHero'
 import { api } from '@/shared/api/client'
 import { Button } from '@/shared/ui/Button'
-import { TextAreaField, TextField } from '@/shared/ui/Field'
+import { CONTACT_PHONE_INPUT, PHONE_INPUT, TextAreaField, TextField } from '@/shared/ui/Field'
 
 import { BannerPositioner, type Point } from './BannerPositioner'
 import type { ImageChange } from './cms'
@@ -114,9 +114,9 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
       <Section title="Business & contact">
         <TextField label="Business name" required {...register('business_name')} />
         <TextField label="Tagline" {...register('tagline')} />
-        <TextField label="Phone" {...register('phone')} />
-        <TextField label="Phone 2" hint="Optional second number" {...register('phone_2')} />
-        <TextField label="WhatsApp number" hint="Digits with country code, e.g. 919876543210" {...register('whatsapp')} />
+        <TextField label="Phone" hint="Mobile or landline" {...CONTACT_PHONE_INPUT} placeholder="98765 43210 or 0422 2345678" {...register('phone')} />
+        <TextField label="Phone 2" hint="Optional second number, mobile or landline" {...CONTACT_PHONE_INPUT} {...register('phone_2')} />
+        <TextField label="WhatsApp number" hint="The mobile number visitors chat with, e.g. 98765 43210" {...PHONE_INPUT} {...register('whatsapp')} />
         <TextField label="Email" type="email" {...register('email')} />
         <TextField label="City" {...register('city')} />
         <TextAreaField label="Address" className="sm:col-span-2" {...register('address')} />

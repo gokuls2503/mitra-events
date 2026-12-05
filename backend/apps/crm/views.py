@@ -12,7 +12,8 @@ import datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models import Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce, Lower, Trim
 from django.utils import timezone
 from django_filters import rest_framework as filters
 from rest_framework import mixins, status, viewsets
@@ -21,12 +22,13 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.models import Role
+from apps.core.deletion import delete_party
 from apps.core.permissions import RoleAccess
 from apps.core.validators import normalize_indian_phone
 
 from . import serializers as s
 from . import services
-from .models import Booking, Client, FollowUp, Lead, LeadActivity
+from .models import Booking, Client, FollowUp, Lead, LeadActivity, Venue
 
 ALL_ROLES = (Role.OWNER, Role.MANAGER, Role.STAFF, Role.ACCOUNTANT)
 SALES_ROLES = (Role.OWNER, Role.MANAGER, Role.STAFF)
@@ -101,6 +103,13 @@ class LeadViewSet(viewsets.ModelViewSet):
         )
         if is_staff_member(self.request.user):
             qs = qs.filter(assigned_to=self.request.user)
+        return qs
+
+    def filter_queryset(self, queryset):
+        qs = super().filter_queryset(queryset)
+        if self.request.query_params.get("ordering") == "date":
+            # Leads page: earliest event date first; leads with no date yet go last, A–Z.
+            qs = qs.order_by(F("event_date").asc(nulls_last=True), "name")
         return qs
 
     def get_serializer_class(self):
@@ -193,7 +202,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         if not is_manager(request.user):
             raise PermissionDenied("Only the owner or a manager can confirm bookings.")
         lead = self.get_object()
-        body = s.ConvertLeadSerializer(data=request.data)
+        body = s.ConvertLeadSerializer(data=request.data, context={"current_coordinator": lead.coordinator_id})
         body.is_valid(raise_exception=True)
         client_data, booking_data = body.split()
         booking = self._run(services.convert_to_booking, lead, user=request.user, client_data=client_data, **booking_data)
@@ -239,6 +248,101 @@ class LeadViewSet(viewsets.ModelViewSet):
 # --- Clients ------------------------------------------------------------------
 
 
+def leads_at(venue_name_ref, leads):
+    """Count of `leads` whose venue is this hall's name, ignoring capitals and surrounding spaces."""
+    matching = (
+        leads.annotate(venue_key=Lower(Trim("venue")))
+        .filter(venue_key=Lower(Trim(venue_name_ref)))
+        .order_by()
+        .values("venue_key")
+        .annotate(n=Count("pk"))
+        .values("n")
+    )
+    return Coalesce(Subquery(matching, output_field=IntegerField()), Value(0))
+
+
+def _booking_brief(lead):
+    booking = getattr(lead, "booking", None)  # missing reverse one-to-one raises, getattr default catches it
+    if booking is None:
+        return None
+    return {
+        "id": booking.id,
+        "number": booking.number,
+        "title": booking.title,
+        "status": booking.status,
+        "status_label": booking.get_status_display(),
+        "event_date": booking.event_date,
+        "agreed_amount": booking.agreed_amount,
+    }
+
+
+class VenueViewSet(viewsets.ModelViewSet):
+    """Halls with the enquiries they referred (leads marked "Hall referral" at that venue): total,
+    won and lost. Staff see the counts for their own leads only, as on the leads page."""
+
+    permission_classes = [RoleAccess]
+    read_roles = ALL_ROLES
+    write_roles = SALES_ROLES
+    search_fields = ["name", "incharge_name", "incharge_phone", "place"]
+    ordering_fields = ["name", "created_at"]
+    serializer_class = s.VenueSerializer
+
+    def visible_leads(self):
+        leads = Lead.objects.filter(source=Lead.Source.HALL_REFERRAL)
+        if is_staff_member(self.request.user):
+            leads = leads.filter(assigned_to=self.request.user)
+        return leads
+
+    def get_queryset(self):
+        leads = self.visible_leads()  # hall-referral enquiries; the referring hall is their venue
+        name = OuterRef("name")
+        return Venue.objects.annotate(
+            lead_count=leads_at(name, leads),
+            won_count=leads_at(name, leads.filter(status=Lead.Status.WON)),
+            lost_count=leads_at(name, leads.filter(status=Lead.Status.LOST)),
+        ).order_by("name")
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user, updated_by=self.request.user)
+
+    def perform_update(self, serializer):
+        serializer.save(updated_by=self.request.user)
+
+    def perform_destroy(self, instance):
+        if not is_manager(self.request.user):
+            raise PermissionDenied("Only the owner or a manager can delete a venue.")
+        instance.delete()  # leads keep their typed venue; nothing else points here
+
+    @action(detail=True)
+    def leads(self, request, pk=None):
+        """The hall-referral enquiries from this hall, newest first."""
+        venue = self.get_object()
+        qs = (
+            self.visible_leads()
+            .annotate(venue_key=Lower(Trim("venue")))
+            .filter(venue_key=" ".join(venue.name.split()).lower())
+            .select_related("assigned_to", "booking")
+            .order_by("-created_at")[:200]
+        )
+        return Response(
+            [
+                {
+                    "id": l.id,
+                    "name": l.name,
+                    "status": l.status,
+                    "status_label": l.get_status_display(),
+                    "event_date": l.event_date,
+                    "assigned_to_name": l.assigned_to.full_name if l.assigned_to else None,
+                    "created_at": l.created_at,
+                    "source": l.source,
+                    "source_label": l.get_source_display(),
+                    "booking": _booking_brief(l),
+                }
+                for l in qs
+            ]
+        )
+
+
 class ClientViewSet(viewsets.ModelViewSet):
     permission_classes = [RoleAccess]
     read_roles = ALL_ROLES
@@ -268,7 +372,7 @@ class ClientViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.leads.exists() or instance.bookings.exists():
             raise ValidationError("This client has leads or bookings and can't be deleted.")
-        instance.delete()
+        delete_party(instance, "This client has quotations, invoices, receipts or account entries and can't be deleted.")
 
 
 # --- Follow-ups ----------------------------------------------------------------

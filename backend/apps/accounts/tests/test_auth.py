@@ -171,7 +171,8 @@ class TestLoginRateLimit:
         codes = []
         for i in range(n):
             headers = {"HTTP_X_FORWARDED_FOR": f"10.0.0.{i}, 203.0.113.7"} if spoof else {}
-            res = client.post("/api/v1/auth/login/", {"email": "x@test.local", "password": "nope"}, format="json", **headers)
+            # A different email each time, so only the per-IP limit is in play (not the per-account lockout).
+            res = client.post("/api/v1/auth/login/", {"email": f"x{i}@test.local", "password": "nope"}, format="json", **headers)
             codes.append(res.status_code)
         return codes
 
@@ -184,6 +185,71 @@ class TestLoginRateLimit:
         codes = self._attempts(client, 11, spoof=True)
         assert codes[:10] == [400] * 10 and codes[10] == 429
         cache.clear()
+
+
+@pytest.mark.django_db
+class TestTwoTabRefresh:
+    def test_losing_tab_keeps_the_cookie_and_is_told_to_retry(self, client):
+        from django.conf import settings
+
+        login(client, make_user(Role.STAFF))
+        old = client.cookies[settings.REFRESH_COOKIE_NAME].value
+        first = client.post("/api/v1/auth/refresh/")  # tab A wins
+        assert first.status_code == 200
+        new = client.cookies[settings.REFRESH_COOKIE_NAME].value
+
+        client.cookies[settings.REFRESH_COOKIE_NAME] = old  # tab B sent the old cookie at the same moment
+        second = client.post("/api/v1/auth/refresh/")
+        assert second.status_code == 401 and second.data["code"] == "rotated"
+        assert settings.REFRESH_COOKIE_NAME not in second.cookies  # not deleted
+
+        client.cookies[settings.REFRESH_COOKIE_NAME] = new  # the browser's retry carries the new cookie
+        assert client.post("/api/v1/auth/refresh/").status_code == 200
+
+    def test_old_reuse_still_clears_the_cookie(self, client):
+        import datetime
+
+        from django.conf import settings
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+
+        login(client, make_user(Role.STAFF))
+        old = client.cookies[settings.REFRESH_COOKIE_NAME].value
+        client.post("/api/v1/auth/refresh/")
+        BlacklistedToken.objects.update(blacklisted_at=datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC))
+        client.cookies[settings.REFRESH_COOKIE_NAME] = old
+        res = client.post("/api/v1/auth/refresh/")
+        assert res.status_code == 401 and "code" not in res.data
+        assert res.cookies[settings.REFRESH_COOKIE_NAME].value == ""
+
+
+@pytest.mark.django_db
+class TestAccountLockout:
+    def _try(self, client, email, password):
+        return client.post("/api/v1/auth/login/", {"email": email, "password": password}, format="json")
+
+    def test_locked_after_five_wrong_passwords_even_with_the_right_one(self, client):
+        user = make_user(Role.STAFF)
+        assert [self._try(client, user.email, "wrong").status_code for _ in range(5)] == [400] * 5
+        res = self._try(client, user.email.upper(), PASSWORD)  # any spelling of the same email
+        assert res.status_code == 429 and "15 minutes" in res.data["detail"]
+
+    def test_success_resets_the_count(self, client):
+        user = make_user(Role.STAFF)
+        for _ in range(4):
+            self._try(client, user.email, "wrong")
+        assert self._try(client, user.email, PASSWORD).status_code == 200
+        for _ in range(4):
+            self._try(client, user.email, "wrong")
+        assert self._try(client, user.email, PASSWORD).status_code == 200
+
+    def test_unknown_emails_lock_too_and_blank_forms_do_not_count(self, client):
+        # 9 requests in all, under the per-IP limit of 10, so a 429 here can only be the lockout.
+        for _ in range(3):
+            self._try(client, "ghost@test.local", "")  # blank password: a form error, not a guess
+        assert self._try(client, "ghost@test.local", "x").status_code == 400
+        for _ in range(4):
+            self._try(client, "ghost@test.local", "x")
+        assert self._try(client, "ghost@test.local", "x").status_code == 429
 
 
 def test_api_docs_not_served_in_production():
@@ -202,3 +268,48 @@ def test_api_docs_not_served_in_production():
                 resolve(path)
     clear_url_caches()
     importlib.reload(config.urls)
+
+
+class TestPhoneNumbersEverywhere:
+    """Phone fields that used to take any text now take only a 10-digit Indian mobile."""
+
+    BAD = ["abc1234567", "12345", "98765432101", "5876543210"]
+
+    @pytest.fixture
+    def owner(self, db):
+        return User.objects.create_user(email="o@t.local", password="x-Pass-12345", full_name="O", role="OWNER")
+
+    def _client(self, u):
+        from rest_framework.test import APIClient
+
+        c = APIClient()
+        c.force_authenticate(u)
+        return c
+
+    def test_user_phone(self, owner):
+        c = self._client(owner)
+        staff = User.objects.create_user(email="s@t.local", password="x-Pass-12345", full_name="S", role="STAFF")
+        for bad in self.BAD:
+            assert c.patch(f"/api/v1/users/{staff.pk}/", {"phone": bad}, format="json").status_code == 400, bad
+            assert c.patch("/api/v1/auth/me/", {"phone": bad}, format="json").status_code == 400, bad
+        res = c.patch(f"/api/v1/users/{staff.pk}/", {"phone": "098765 43210"}, format="json")
+        assert res.status_code == 200 and res.data["phone"] == "+919876543210"
+        assert c.patch(f"/api/v1/users/{staff.pk}/", {"phone": ""}, format="json").data["phone"] == ""  # optional
+        assert c.patch("/api/v1/auth/me/", {"phone": "+91 98765 43211"}, format="json").data["phone"] == "+919876543211"
+
+    def test_website_and_company_numbers(self, owner):
+        c = self._client(owner)
+        for field in ("phone", "phone_2", "whatsapp"):
+            for bad in self.BAD:
+                res = c.patch("/api/v1/cms/settings/", {field: bad}, format="multipart")
+                assert res.status_code == 400 and field in res.data, (field, bad)
+        res = c.patch("/api/v1/cms/settings/", {"phone": "9894606292", "phone_2": "", "whatsapp": "+91 98946 06292"}, format="multipart")
+        assert res.status_code == 200, res.data
+        # Shown as typed on the website; WhatsApp kept as digits for wa.me links.
+        assert res.data["phone"] == "+91 98946 06292" and res.data["phone_2"] == "" and res.data["whatsapp"] == "919894606292"
+        # The format already saved before this check still passes unchanged.
+        assert c.patch("/api/v1/cms/settings/", {"whatsapp": "919894606292"}, format="multipart").data["whatsapp"] == "919894606292"
+
+        assert c.patch("/api/v1/accounts/settings/", {"phone": "abc1234567"}, format="json").status_code == 400
+        res = c.patch("/api/v1/accounts/settings/", {"phone": "98946 06292"}, format="json")
+        assert res.status_code == 200 and res.data["phone"] == "+91 98946 06292"

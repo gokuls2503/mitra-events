@@ -2,13 +2,14 @@ import { Controller, useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 
 import { Button } from '@/shared/ui/Button'
-import { SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
 import { DateField } from '@/shared/ui/DateField'
 import { MultiSelectField } from '@/shared/ui/MultiSelectField'
 
 import { crm, useCrmMutation, useTeam, type Booking } from '../crm/api'
 import { BOOKING_STATUSES, EVENT_TYPES } from '../crm/labels'
 import { FormError } from '../kit'
+import { VENUE_LIST_ID, VenueSuggestions } from '../crm/VenueSuggestions'
 
 interface Values {
   title: string
@@ -88,7 +89,7 @@ export function BookingForm({ booking, clientId, onDone }: { booking?: Booking; 
       />
       <TextField label="Handover time" hint="When the decor is handed over to the client" type="time" {...register('start_time')} />
       <TextField label="Coordinator" placeholder="Type the coordinator's name" {...register('coordinator_text')} />
-      <TextField label="Coordinator number" type="tel" placeholder="98765 43210" {...register('coordinator_phone')} />
+      <TextField label="Coordinator number" {...PHONE_INPUT} placeholder="98765 43210" {...register('coordinator_phone')} />
       <Controller
         control={control}
         name="setup_date"
@@ -97,7 +98,8 @@ export function BookingForm({ booking, clientId, onDone }: { booking?: Booking; 
         )}
       />
       <TextField label="Decoration start time" type="time" {...register('setup_time')} />
-      <TextField label="Venue *" required {...register('venue')} />
+      <TextField label="Venue *" required list={VENUE_LIST_ID} autoComplete="off" {...register('venue')} />
+      <VenueSuggestions />
       <Controller
         control={control}
         name="coordinator"

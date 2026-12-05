@@ -296,13 +296,21 @@ function Footer() {
         </div>
       </div>
       <div className="border-t border-gold-200">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 py-3 pr-24 text-xs text-stone-600 sm:px-6 sm:pr-56">
-          <p suppressHydrationWarning>
-            © {YEAR} {site?.business_name ?? 'Mitra Events Management'}, {site?.city ?? 'Coimbatore'}
-          </p>
-          <Link to="/admin" className="inline-flex min-h-11 items-center hover:text-brand-700 hover:underline" rel="nofollow">
+        {/* Staff login on the left, copyright + credit centred. Below lg it wraps and keeps clear of the floating buttons on the right. */}
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 py-3 pr-24 text-xs text-stone-600 sm:px-6 sm:pr-56 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:px-6">
+          <Link to="/admin" className="inline-flex min-h-11 items-center justify-self-start hover:text-brand-700 hover:underline" rel="nofollow">
             Staff login
           </Link>
+          <p suppressHydrationWarning className="lg:text-center">
+            © {YEAR} {site?.business_name ?? 'Mitra Events Management'}, {site?.city ?? 'Coimbatore'}
+            <span className="mx-2 text-stone-400" aria-hidden="true">
+              |
+            </span>
+            Designed and built by{' '}
+            <a href="https://haizotech.com" target="_blank" rel="noopener" className="font-medium text-brand-700 hover:underline">
+              Haizotech
+            </a>
+          </p>
         </div>
       </div>
     </footer>

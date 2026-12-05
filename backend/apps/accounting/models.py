@@ -8,7 +8,7 @@ deleted, and issued invoice numbers are never reused (a GST requirement).
 
 from decimal import Decimal
 
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from apps.core.choices import EventType
@@ -36,8 +36,9 @@ class CompanyProfile(TimeStampedModel):
     gstin = models.CharField("GSTIN", max_length=15, blank=True)
     pan = models.CharField("PAN", max_length=10, blank=True)
     state_code = models.CharField(max_length=2, choices=GST_STATES, default="33")
-    address = models.TextField(blank=True)
+    address = models.TextField(max_length=500, blank=True)
     phone = models.CharField(max_length=20, blank=True)
+    alt_phone = models.CharField("second phone", max_length=20, blank=True)
     email = models.EmailField(blank=True)
 
     bank_name = models.CharField(max_length=120, blank=True)
@@ -55,10 +56,10 @@ class CompanyProfile(TimeStampedModel):
 
     default_sac = models.CharField("Default SAC code", max_length=8, default="998596")
     default_tax_rate = models.ForeignKey("TaxRate", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
-    invoice_due_days = models.PositiveSmallIntegerField(default=7)
-    quotation_valid_days = models.PositiveSmallIntegerField(default=7)
-    invoice_terms = models.TextField(blank=True)
-    quotation_terms = models.TextField(blank=True)
+    invoice_due_days = models.PositiveSmallIntegerField(default=7, validators=[MaxValueValidator(365)])
+    quotation_valid_days = models.PositiveSmallIntegerField(default=7, validators=[MaxValueValidator(365)])
+    invoice_terms = models.TextField(max_length=5000, blank=True)
+    quotation_terms = models.TextField(max_length=5000, blank=True)
     authorised_signatory = models.CharField(max_length=120, blank=True)
 
     def save(self, *args, **kwargs):
@@ -156,7 +157,7 @@ class JournalEntry(AuditedModel):
     number = models.CharField(max_length=30, db_index=True)
     date = models.DateField(db_index=True)
     voucher_type = models.CharField(max_length=10, choices=VoucherType.choices)
-    narration = models.TextField(blank=True)
+    narration = models.TextField(max_length=1000, blank=True)
     is_manual = models.BooleanField(default=False, help_text="Entered by hand rather than posted by a document")
     is_cancelled = models.BooleanField(default=False, db_index=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
@@ -195,8 +196,11 @@ class SalesDocument(AuditedModel):
     client = models.ForeignKey("crm.Client", on_delete=models.PROTECT, related_name="+")
     booking = models.ForeignKey("crm.Booking", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     place_of_supply = models.CharField(max_length=2, choices=GST_STATES, default="33")
-    notes = models.TextField(blank=True)
-    terms = models.TextField(blank=True)
+    # The number printed on this document. Blank = the client's own number; editing it here
+    # never changes the client (clients are matched by phone across the CRM).
+    phone = models.CharField(max_length=16, blank=True)
+    notes = models.TextField(max_length=2000, blank=True)
+    terms = models.TextField(max_length=5000, blank=True)
 
     subtotal = money()
     discount_total = money()
@@ -247,6 +251,8 @@ class Quotation(EventTypesMixin, SalesDocument):
     date = models.DateField()
     valid_until = models.DateField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    # Printed in the middle under From / To; filled from the lead or event, editable here.
+    venue = models.CharField(max_length=200, blank=True)
 
     class Meta:
         ordering = ["-date", "-id"]
@@ -256,11 +262,17 @@ class Quotation(EventTypesMixin, SalesDocument):
 
 
 class QuotationImage(models.Model):
-    """Up to five photos printed on the quotation PDF, under the client details."""
+    """Photos printed on the quotation PDF, under the client details: up to five regular ones
+    and, separately, up to five garland photos."""
 
-    MAX_PER_QUOTATION = 5
+    class Kind(models.TextChoices):
+        MAIN = "main", "Images"
+        GARLAND = "garland", "Garland images"
+
+    MAX_PER_QUOTATION = 5  # per kind
 
     quotation = models.ForeignKey(Quotation, on_delete=models.CASCADE, related_name="images")
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.MAIN)
     image = models.ImageField(upload_to="quotations/%Y/%m/")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -269,6 +281,44 @@ class QuotationImage(models.Model):
 
     def __str__(self):
         return f"Image for {self.quotation}"
+
+
+class QuotationEntry(models.Model):
+    """One row of the quotation: up to three photos with a description and an optional rate.
+    Any number of rows; the quotation prints no total. The first row's photos print larger."""
+
+    PHOTO_SLOTS = ("image", "image_2", "image_3")
+    LINE_WIDTH_CM = 17  # a row's photos sit on one line across the page's 17 cm
+
+    quotation = models.ForeignKey(Quotation, on_delete=models.CASCADE, related_name="entries")
+    order = models.PositiveSmallIntegerField(default=0)
+    description = models.TextField(max_length=1000, blank=True)
+    image = models.ImageField(upload_to="quotations/%Y/%m/", blank=True)
+    image_2 = models.ImageField(upload_to="quotations/%Y/%m/", blank=True)
+    image_3 = models.ImageField(upload_to="quotations/%Y/%m/", blank=True)
+    rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    # Printed size of each of the row's photos, in cm, set by the owner. Blank: the standard size
+    # (large on the first row, small on the others).
+    photo_width = models.DecimalField("photo width (cm)", max_digits=4, decimal_places=1, null=True, blank=True)
+    photo_height = models.DecimalField("photo height (cm)", max_digits=4, decimal_places=1, null=True, blank=True)
+
+    class Meta:
+        ordering = ["order", "id"]
+
+    @classmethod
+    def photos_that_fit(cls, width) -> int:
+        """How many photos of this width (cm) fit side by side on one line, at most three."""
+        if width is None:
+            return len(cls.PHOTO_SLOTS)
+        return max(1, min(len(cls.PHOTO_SLOTS), int(cls.LINE_WIDTH_CM / float(width) + 1e-9)))
+
+    @property
+    def photos(self):
+        """The row's photos in slot order, empty slots skipped."""
+        return [f for f in (getattr(self, s) for s in self.PHOTO_SLOTS) if f]
+
+    def __str__(self):
+        return f"{self.quotation} row {self.order + 1}"
 
 
 class QuotationItem(LineItem):
@@ -294,7 +344,7 @@ class Invoice(SalesDocument):
 
     # Snapshot of who was billed, frozen at issue (client details may change later).
     billing_name = models.CharField(max_length=160, blank=True)
-    billing_address = models.TextField(blank=True)
+    billing_address = models.TextField(max_length=500, blank=True)
     billing_gstin = models.CharField(max_length=15, blank=True)
     billing_phone = models.CharField(max_length=16, blank=True)
 

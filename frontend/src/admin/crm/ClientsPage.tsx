@@ -6,7 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/shared/auth/useAuth'
 import { prettyPhone } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
-import { TextAreaField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, TextAreaField, TextField } from '@/shared/ui/Field'
 import { Modal } from '@/shared/ui/Modal'
 
 import { EmptyState, FormError, Pagination, QueryState, TABLE, TABLE_WRAP, THEAD } from '../kit'
@@ -111,13 +111,13 @@ export function ClientForm({ client, onDone }: { client?: Client; onDone: () => 
       )}
     >
       <TextField label="Name *" required {...register('name')} />
-      <TextField label="Mobile *" type="tel" required {...register('phone')} />
-      <TextField label="Alternate phone" type="tel" {...register('alt_phone')} />
+      <TextField label="Mobile *" {...PHONE_INPUT} required {...register('phone')} />
+      <TextField label="Alternate phone" {...PHONE_INPUT} {...register('alt_phone')} />
       <TextField label="Email" type="email" {...register('email')} />
       <TextAreaField label="Billing address" rows={2} {...register('address')} />
       <div className="space-y-4">
         <TextField label="City" {...register('city')} />
-        <TextField label="GSTIN" maxLength={15} hint="Only for business clients." {...register('gstin')} />
+        <TextField label="GSTIN" maxLength={15} placeholder="33AABCU9603R1ZU" hint="Only for business clients." autoCapitalize="characters" spellCheck={false} className="[&_input]:uppercase" {...register('gstin')} />
       </div>
       <TextAreaField label="Notes" rows={2} className="sm:col-span-2" {...register('notes')} />
       <div className="space-y-3 sm:col-span-2">

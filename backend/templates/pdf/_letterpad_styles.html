@@ -1,0 +1,43 @@
+{# Fonts, page size and the repeating letterpad header/footer, shared by every printed document. #}
+  @font-face { font-family: "Marcellus"; src: url("fonts/Marcellus-Regular.ttf"); }
+  @font-face { font-family: "Great Vibes"; src: url("fonts/GreatVibes-Regular.ttf"); }
+  @font-face { font-family: "Tinos"; src: url("fonts/Tinos-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "Tinos"; src: url("fonts/Tinos-Bold.ttf"); font-weight: 700; }
+  @font-face { font-family: "Roboto"; src: url("fonts/Roboto-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "Roboto"; src: url("fonts/Roboto-Medium.ttf"); font-weight: 500; }
+
+  /* Side margins are 0 so the header/footer bands can run edge to edge; the body is padded instead. */
+  @page { size: A4; margin: 38mm 0 40mm 0; }
+
+  :root { --purple: #7a2a96; --ink: #1f1f1f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Roboto", Arial, sans-serif; font-size: 10.6pt; color: var(--ink); }
+  .serif { font-family: "Tinos", "Times New Roman", serif; }
+
+  /* ---------- Header (repeats) ---------- */
+  .header { position: fixed; top: -31mm; left: 4mm; right: 0; height: 25mm;
+            background: #fff; border-bottom: 0.6mm solid var(--purple); }
+  .brand { position: absolute; left: 12mm; top: 2.5mm; }
+  .brand .lotus { width: 27mm; height: auto; vertical-align: middle; }
+  .wordmark { display: inline-block; vertical-align: middle; margin-left: 6mm; font-family: "Marcellus", Georgia, serif; color: var(--purple); line-height: 1; }
+  .wordmark .name { font-size: 12.5mm; letter-spacing: 0.2mm; }
+  /* The letterpad's "i" in Mitra: a dotless i with a tiny lotus as its dot. */
+  .wordmark .i { position: relative; display: inline-block; }
+  .wordmark .i img { position: absolute; left: 50%; top: 1.2mm; width: 4mm; height: auto; margin-left: -2mm; }
+  .wordmark .sub { display: block; margin-top: 0.6mm; padding-left: 2.5mm; font-size: 6.4mm; letter-spacing: 3.2mm; }
+  .gstin { position: absolute; right: 0; top: 0; width: 77mm; height: 19.5mm; }
+  .gstin svg { position: absolute; inset: 0; width: 77mm; height: 19.5mm; }
+  .gstin span { position: absolute; right: 9mm; bottom: 3.4mm; color: #fff; font-family: "Tinos", serif; font-weight: 700; font-size: 3.55mm; }
+  .gstin-gold { position: absolute; right: 0; top: 19.5mm; width: 77mm; height: 5mm;
+                background: linear-gradient(90deg, #8a6a2a, #f3dc8a 45%, #b8902f 75%, #8a6a2a); }
+
+  /* ---------- Footer (repeats) ---------- */
+  .footer { position: fixed; bottom: -27mm; left: 13.5mm; right: 7mm; }
+  .footer-gold { height: 3mm; background: linear-gradient(90deg, #8a6a2a, #f3dc8a 30%, #b8902f 60%, #f3dc8a 85%, #8a6a2a); }
+  .footer-band { height: 10.5mm; background: var(--purple); color: #fff; text-align: center; white-space: nowrap;
+                 font-family: "Tinos", serif; font-weight: 700; font-size: 3.3mm; line-height: 10.5mm; }
+  .footer-band span { margin: 0 2.2mm; }
+  .footer-band svg { width: 3.4mm; height: 3.4mm; vertical-align: -0.6mm; margin-right: 1.2mm; }
+  .footer-address { margin: 1.6mm 0 0; text-align: center; color: var(--purple); font-family: "Tinos", serif; font-size: 2.85mm; }
+  .footer-address b { font-size: 3.3mm; }
+

@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import Role
+from apps.core.deletion import delete_party
 from apps.core.permissions import RoleAccess
 from apps.crm.models import Booking, FollowUp, Lead
 from apps.crm.views import ALL_ROLES, MANAGERS, SALES_ROLES, is_manager, is_staff_member, staff_bookings
@@ -67,7 +68,7 @@ class VendorViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.assignments.exists():
             raise ValidationError("This vendor has event history. Mark them inactive instead.")
-        instance.delete()
+        delete_party(instance, "This vendor has bills or account entries. Mark them inactive instead.")
 
 
 # --- Assignments ----------------------------------------------------------------------

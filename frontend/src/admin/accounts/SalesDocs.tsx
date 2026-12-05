@@ -5,12 +5,14 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 
 import { useAuth } from '@/shared/auth/useAuth'
 import { daysUntil, fmtDate } from '@/shared/dates'
+import { prettyPhone } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
 import { Modal } from '@/shared/ui/Modal'
 import { FullPageSpinner } from '@/shared/ui/Spinner'
 
 import { useBooking, useLead } from '../crm/api'
-import { EmptyState, FormError, Pagination, QueryState, TABLE, TABLE_WRAP, THEAD } from '../kit'
+import { useLeadItems } from '../crm/references/api'
+import { DeleteButton, EmptyState, FormError, Pagination, QueryState, TABLE, TABLE_WRAP, THEAD } from '../kit'
 import {
   accounts,
   INVOICE_STATUSES,
@@ -25,8 +27,10 @@ import {
   type Quotation,
 } from './api'
 import { DocumentEditor, type Prefill } from './DocumentEditor'
+import { GARLAND_LINE } from './garland'
+import { QuotationEditor, type QuotationPrefill } from './QuotationEditor'
 import { ReceiptForm } from './Receipts'
-import { DocStatus, FileButton, Money } from './ui'
+import { DocStatus, FileButton, Money, PreviewButton } from './ui'
 
 const PAGE_SIZE = 25
 
@@ -39,13 +43,32 @@ function useDebounced(value: string) {
   return v
 }
 
-function ListHeader({ search, onSearch, children, newTo, newLabel, canCreate }: { search: string; onSearch: (s: string) => void; children?: ReactNode; newTo: string; newLabel: string; canCreate: boolean }) {
+function ListHeader({
+  search,
+  onSearch,
+  children,
+  newTo,
+  newLabel,
+  canCreate,
+}: {
+  search: string
+  onSearch: (s: string) => void
+  children?: ReactNode
+  newTo: string
+  newLabel: string
+  canCreate: boolean
+}) {
   return (
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <label className="relative min-w-48 flex-1 sm:max-w-xs">
         <span className="sr-only">Search</span>
         <Search className="absolute top-2.5 left-3 size-4 text-stone-400" />
-        <input value={search} onChange={(e) => onSearch(e.target.value)} placeholder="Search number, client…" className="w-full rounded-lg border border-stone-300 bg-white py-2 pr-3 pl-9 text-sm" />
+        <input
+          value={search}
+          onChange={(e) => onSearch(e.target.value)}
+          placeholder="Search number, client…"
+          className="w-full rounded-lg border border-stone-300 bg-white py-2 pr-3 pl-9 text-sm"
+        />
       </label>
       {children}
       {canCreate && (
@@ -71,8 +94,25 @@ export function InvoicesPage() {
 
   return (
     <div>
-      <ListHeader search={search} onSearch={(s) => { setSearch(s); setPage(1) }} newTo="/admin/accounts/invoices/new" newLabel="New invoice" canCreate={hasRole('OWNER', 'ACCOUNTANT')}>
-        <select aria-label="Status" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1) }} className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm">
+      <ListHeader
+        search={search}
+        onSearch={(s) => {
+          setSearch(s)
+          setPage(1)
+        }}
+        newTo="/admin/accounts/invoices/new"
+        newLabel="New invoice"
+        canCreate={hasRole('OWNER', 'ACCOUNTANT')}
+      >
+        <select
+          aria-label="Status"
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value)
+            setPage(1)
+          }}
+          className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm"
+        >
           <option value="">All invoices</option>
           <option value="open">Unpaid / partly paid</option>
           <option value="overdue">Overdue</option>
@@ -144,8 +184,25 @@ export function QuotationsPage() {
 
   return (
     <div>
-      <ListHeader search={search} onSearch={(s) => { setSearch(s); setPage(1) }} newTo="/admin/accounts/quotations/new" newLabel="New quotation" canCreate>
-        <select aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm">
+      <ListHeader
+        search={search}
+        onSearch={(s) => {
+          setSearch(s)
+          setPage(1)
+        }}
+        newTo="/admin/accounts/quotations/new"
+        newLabel="New quotation"
+        canCreate
+      >
+        <select
+          aria-label="Status"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value)
+            setPage(1)
+          }}
+          className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm"
+        >
           <option value="">All quotations</option>
           {['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'INVOICED'].map((s) => (
             <option key={s} value={s}>
@@ -164,8 +221,8 @@ export function QuotationsPage() {
                 <tr>
                   <th className="px-4 py-3">Quotation</th>
                   <th className="px-4 py-3">Client</th>
+                  <th className="px-4 py-3">Venue</th>
                   <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Total</th>
                   <th className="px-4 py-3">Valid until</th>
                 </tr>
               </thead>
@@ -184,13 +241,13 @@ export function QuotationsPage() {
                       {!q.booking && <span className="ml-1.5 rounded-full bg-gold-100 px-2 py-0.5 text-xs font-medium text-gold-700">New</span>}
                       {q.booking_title && <span className="block text-xs text-stone-500">{q.booking_title}</span>}
                     </td>
+                    <td className="px-4 py-3">{q.venue || <span className="text-stone-400">—</span>}</td>
                     <td className="px-4 py-3">
                       <DocStatus kind="quotation" status={q.status} label={q.status_label} />
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <Money value={q.total} />
+                    <td className={clsx('px-4 py-3', q.valid_until && daysUntil(q.valid_until) < 0 && q.status === 'SENT' && 'text-red-600')}>
+                      {fmtDate(q.valid_until)}
                     </td>
-                    <td className={clsx('px-4 py-3', q.valid_until && daysUntil(q.valid_until) < 0 && q.status === 'SENT' && 'text-red-600')}>{fmtDate(q.valid_until)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -210,53 +267,73 @@ export function QuotationsPage() {
  * /accounts/quotations/new?lead=ID does the same from a lead, and links the quotation to it. Quotations start with no lines.
  */
 export function NewDocumentPage({ kind }: { kind: 'invoice' | 'quotation' }) {
+  return kind === 'quotation' ? <NewQuotationForm /> : <NewInvoiceForm />
+}
+
+/** /accounts/quotations/new?lead=ID starts from a lead (linked to it); ?booking=ID from an event. */
+function NewQuotationForm() {
   const [params] = useSearchParams()
   const bookingId = Number(params.get('booking')) || 0
-  const leadId = kind === 'quotation' ? Number(params.get('lead')) || 0 : 0
+  const leadId = Number(params.get('lead')) || 0
   const { data: settings } = useSettings()
-  const { data: taxRates } = useTaxRates()
   const booking = useBooking(bookingId)
   const lead = useLead(leadId)
-  if (!settings || !taxRates || (bookingId && !booking.data) || (leadId && !lead.data)) return <FullPageSpinner />
-
+  const garland = useLeadItems(leadId, 'garland') // the lead's Garland list total becomes the first row
+  if (!settings || (bookingId && !booking.data) || (leadId && !lead.data) || (leadId && garland.isLoading)) return <FullPageSpinner />
   const b = booking.data
   const l = lead.data
-  const defaultTax = String(Number(taxRates.find((t) => t.id === settings.default_tax_rate)?.rate ?? 18))
-  const prefill: Prefill | undefined = l
+  const prefill: QuotationPrefill | undefined = l
     ? {
         lead: { id: l.id, name: l.name, phone: l.phone, eventTypes: l.event_types.length ? l.event_types : l.event_type ? [l.event_type] : [] },
         client: l.client ? { id: l.client, name: l.client_name ?? l.name, phone: l.phone } : null,
         booking: l.booking?.id ?? null,
+        venue: l.venue,
+        rows: garland.data && Number(garland.data.total) > 0 ? [{ description: GARLAND_LINE, rate: String(Number(garland.data.total)) }] : undefined,
       }
     : b
+      ? { client: { id: b.client, name: b.client_name, phone: b.client_phone }, booking: b.id, venue: b.venue }
+      : undefined
+  return (
+    <div>
+      {l ? <BackLink to={`/admin/crm/leads/${l.id}`} label={`Back to lead · ${l.name}`} /> : <BackLink to="/admin/accounts/quotations" label="Quotations" />}
+      <h2 className="mb-4 text-2xl font-semibold text-brand-800">{l ? `New quotation for ${l.name}` : 'New quotation'}</h2>
+      <QuotationEditor prefill={prefill} />
+    </div>
+  )
+}
+
+/** /accounts/invoices/new?booking=ID prefills client, event and one line from the booking. */
+function NewInvoiceForm() {
+  const [params] = useSearchParams()
+  const bookingId = Number(params.get('booking')) || 0
+  const { data: settings } = useSettings()
+  const { data: taxRates } = useTaxRates()
+  const booking = useBooking(bookingId)
+  if (!settings || !taxRates || (bookingId && !booking.data)) return <FullPageSpinner />
+  const b = booking.data
+  const defaultTax = String(Number(taxRates.find((t) => t.id === settings.default_tax_rate)?.rate ?? 18))
+  const prefill: Prefill | undefined = b
     ? {
         client: { id: b.client, name: b.client_name, phone: b.client_phone },
         booking: b.id,
-        items:
-          kind === 'invoice'
-            ? [
-                {
-                  description: `${b.event_type_label} decoration — ${b.title} (${fmtDate(b.event_date)}, ${b.venue})`,
-                  sac: settings.default_sac,
-                  quantity: '1',
-                  unit: 'Nos',
-                  rate: b.agreed_amount ?? '',
-                  discount: '0',
-                  tax_rate: defaultTax,
-                },
-              ]
-            : undefined,
+        items: [
+          {
+            description: `${b.event_type_label} decoration — ${b.title} (${fmtDate(b.event_date)}, ${b.venue})`,
+            sac: settings.default_sac,
+            quantity: '1',
+            unit: 'Nos',
+            rate: b.agreed_amount ?? '',
+            discount: '0',
+            tax_rate: defaultTax,
+          },
+        ],
       }
     : undefined
   return (
     <div>
-      {l ? (
-        <BackLink to={`/admin/crm/leads/${l.id}`} label={`Back to lead · ${l.name}`} />
-      ) : (
-        <BackLink to={`/admin/accounts/${kind}s`} label={kind === 'invoice' ? 'Invoices' : 'Quotations'} />
-      )}
-      <h2 className="mb-4 text-2xl font-semibold text-brand-800">{kind === 'invoice' ? 'New invoice (draft)' : l ? `New quotation for ${l.name}` : 'New quotation'}</h2>
-      <DocumentEditor kind={kind} prefill={prefill} />
+      <BackLink to="/admin/accounts/invoices" label="Invoices" />
+      <h2 className="mb-4 text-2xl font-semibold text-brand-800">New invoice (draft)</h2>
+      <DocumentEditor kind="invoice" prefill={prefill} />
     </div>
   )
 }
@@ -279,7 +356,7 @@ export function EditDocumentPage({ kind }: { kind: 'invoice' | 'quotation' }) {
         <BackLink to={`/admin/accounts/${kind}s/${id}`} label="Back" />
       )}
       <h2 className="mb-4 text-2xl font-semibold text-brand-800">Edit {kind === 'invoice' ? 'draft invoice' : `quotation ${doc.number}`}</h2>
-      <DocumentEditor kind={kind} doc={doc} />
+      {'entries' in doc ? <QuotationEditor doc={doc} /> : <DocumentEditor kind={kind} doc={doc} />}
     </div>
   )
 }
@@ -340,7 +417,9 @@ function InvoiceView({ inv }: { inv: Invoice }) {
           Draft — not yet a tax invoice. Issuing gives it the next invoice number, locks it, and posts it to the books.
         </p>
       )}
-      {inv.status === 'CANCELLED' && <p className="mb-4 rounded-lg bg-stone-100 px-3 py-2 text-sm">Cancelled: {inv.cancel_reason}. The number stays used, as GST requires.</p>}
+      {inv.status === 'CANCELLED' && (
+        <p className="mb-4 rounded-lg bg-stone-100 px-3 py-2 text-sm">Cancelled: {inv.cancel_reason}. The number stays used, as GST requires.</p>
+      )}
       <FormError error={issue.error ?? cancel.error ?? remove.error} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -380,9 +459,11 @@ function InvoiceView({ inv }: { inv: Invoice }) {
             </Panel>
           )}
           {canWrite && inv.status === 'DRAFT' && (
-            <Button variant="ghost" className="text-red-600" loading={remove.isPending} onClick={() => remove.mutate(inv.id, { onSuccess: () => navigate('/admin/accounts/invoices') })}>
-              Delete draft
-            </Button>
+            <DeleteButton
+              label="Delete draft"
+              pending={remove.isPending}
+              onDelete={() => remove.mutate(inv.id, { onSuccess: () => navigate('/admin/accounts/invoices') })}
+            />
           )}
           {canWrite && open && (
             <div className="rounded-xl border border-red-100 p-4 text-sm">
@@ -417,7 +498,14 @@ function InvoiceView({ inv }: { inv: Invoice }) {
         </aside>
       </div>
       <Modal wide open={paying} title={`Record payment — ${inv.number}`} onClose={() => setPaying(false)}>
-        {paying && <ReceiptForm presetClient={{ id: inv.client, name: inv.client_name, phone: '' }} presetInvoice={inv} presetBooking={inv.booking} onDone={() => setPaying(false)} />}
+        {paying && (
+          <ReceiptForm
+            presetClient={{ id: inv.client, name: inv.client_name, phone: '' }}
+            presetInvoice={inv}
+            presetBooking={inv.booking}
+            onDone={() => setPaying(false)}
+          />
+        )}
       </Modal>
     </div>
   )
@@ -433,7 +521,6 @@ export function QuotationViewPage() {
 function QuotationView({ q }: { q: Quotation }) {
   const navigate = useNavigate()
   const setStatus = useAccountsMutation(accounts.quotationStatus)
-  const convert = useAccountsMutation(accounts.convertQuotation)
   const remove = useAccountsMutation(accounts.deleteQuotation)
   const editable = q.status !== 'INVOICED'
 
@@ -445,6 +532,7 @@ function QuotationView({ q }: { q: Quotation }) {
         status={<DocStatus kind="quotation" status={q.status} label={q.status_label} />}
         subtitle={`${q.client_name} · ${fmtDate(q.date)}${q.valid_until ? ` · valid until ${fmtDate(q.valid_until)}` : ''}`}
       >
+        <PreviewButton url={`/accounts/quotations/${q.id}/pdf/`} title={`Preview · ${q.number}`} />
         <FileButton url={`/accounts/quotations/${q.id}/pdf/`} label="PDF" />
         {editable && (
           <Link to={`/admin/accounts/quotations/${q.id}/edit`} className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm hover:bg-stone-50">
@@ -461,15 +549,10 @@ function QuotationView({ q }: { q: Quotation }) {
             Client accepted
           </Button>
         )}
-        {editable && (
-          <Button loading={convert.isPending} onClick={() => convert.mutate(q.id, { onSuccess: (inv) => navigate(`/admin/accounts/invoices/${inv.id}`) })}>
-            Convert to invoice
-          </Button>
-        )}
       </DocHeader>
-      <FormError error={setStatus.error ?? convert.error ?? remove.error} />
+      <FormError error={setStatus.error ?? remove.error} />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <DocBody doc={q} />
+        <QuotationBody q={q} />
         <aside className="space-y-4">
           {q.booking && (
             <Panel title="Event">
@@ -491,13 +574,86 @@ function QuotationView({ q }: { q: Quotation }) {
             </Button>
           )}
           {q.status === 'DRAFT' && (
-            <Button variant="ghost" className="text-red-600" loading={remove.isPending} onClick={() => remove.mutate(q.id, { onSuccess: () => navigate('/admin/accounts/quotations') })}>
-              Delete draft
-            </Button>
+            <DeleteButton
+              label="Delete draft"
+              pending={remove.isPending}
+              onDelete={() => remove.mutate(q.id, { onSuccess: () => navigate('/admin/accounts/quotations') })}
+            />
           )}
         </aside>
       </div>
     </div>
+  )
+}
+
+/** The quotation as printed: From / To, venue and event, then the rows. No total. */
+function QuotationBody({ q }: { q: Quotation }) {
+  const { data: settings } = useSettings()
+  return (
+    <section className="rounded-xl border border-stone-200 bg-white p-5">
+      <div className="grid gap-4 text-sm sm:grid-cols-2">
+        <div>
+          <p className="text-xs text-stone-500 uppercase">From</p>
+          {settings && (
+            <>
+              <p className="font-medium">{settings.legal_name}</p>
+              <p className="text-stone-600 tabular-nums">{[settings.phone, settings.alt_phone].filter(Boolean).join(' · ')}</p>
+              {settings.gstin && <p className="text-stone-600">GSTIN {settings.gstin}</p>}
+              {settings.address && <p className="whitespace-pre-line text-stone-600">{settings.address}</p>}
+            </>
+          )}
+        </div>
+        <div className="sm:text-right">
+          <p className="text-xs text-stone-500 uppercase">To</p>
+          <p className="font-medium">{q.client_name}</p>
+          <p className="text-stone-600 tabular-nums">{prettyPhone(q.phone || q.client_phone)}</p>
+          {q.client_gstin && <p className="text-stone-600">GSTIN {q.client_gstin}</p>}
+        </div>
+      </div>
+      {(q.venue || q.event_type_label) && (
+        <div className="mt-5 text-center text-sm">
+          {q.venue && <p className="text-base font-medium">{q.venue}</p>}
+          {q.event_type_label && <p className="text-stone-600">{q.event_type_label}</p>}
+        </div>
+      )}
+      <ol className="mt-5 divide-y divide-stone-100 border-t border-stone-100">
+        {q.entries.map((e, n) => (
+          <li key={e.id} className="py-3 text-sm">
+            {e.images.some(Boolean) && (
+              // Up to three photos side by side; the first row's are larger, as on the PDF.
+              <div
+                className={`mb-2 ml-7 grid gap-2 ${n === 0 ? 'max-w-2xl' : 'max-w-md'} ${['', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3'][e.images.filter(Boolean).length]}`}
+              >
+                {e.images.filter(Boolean).map((src, k) => (
+                  <img key={k} src={src!} alt={`Row ${n + 1} photo ${k + 1}`} className="aspect-[16/9] w-full rounded-lg object-cover ring-1 ring-stone-200" />
+                ))}
+              </div>
+            )}
+            <div className="flex gap-3">
+              <span className="w-4 shrink-0 text-stone-500">{n + 1}.</span>
+              <p className="flex-1 whitespace-pre-line">{e.description || <span className="text-stone-400">(photo only)</span>}</p>
+              <span className="shrink-0 tabular-nums">{e.rate !== null ? <Money value={e.rate} /> : <span className="text-stone-400">——</span>}</span>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {(q.notes || q.terms) && (
+        <div className="mt-5 grid gap-4 border-t border-stone-100 pt-4 text-sm sm:grid-cols-2">
+          {q.notes && (
+            <div>
+              <p className="text-xs text-stone-500 uppercase">Notes</p>
+              <p className="whitespace-pre-line">{q.notes}</p>
+            </div>
+          )}
+          {q.terms && (
+            <div>
+              <p className="text-xs text-stone-500 uppercase">Terms</p>
+              <p className="whitespace-pre-line text-stone-600">{q.terms}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -545,7 +701,9 @@ function DocBody({ doc }: { doc: Invoice | Quotation }) {
           <p className="text-xs text-stone-500 uppercase">Bill to</p>
           <p className="font-medium">{'billing_name' in doc && doc.billing_name ? doc.billing_name : doc.client_name}</p>
           {'billing_address' in doc && doc.billing_address && <p className="whitespace-pre-line text-stone-600">{doc.billing_address}</p>}
-          {(('billing_gstin' in doc && doc.billing_gstin) || doc.client_gstin) && <p className="text-stone-600">GSTIN {('billing_gstin' in doc && doc.billing_gstin) || doc.client_gstin}</p>}
+          {(('billing_gstin' in doc && doc.billing_gstin) || doc.client_gstin) && (
+            <p className="text-stone-600">GSTIN {('billing_gstin' in doc && doc.billing_gstin) || doc.client_gstin}</p>
+          )}
         </div>
         <div>
           <p className="text-xs text-stone-500 uppercase">Place of supply</p>
@@ -554,13 +712,26 @@ function DocBody({ doc }: { doc: Invoice | Quotation }) {
           </p>
         </div>
       </div>
-      {'images' in doc && doc.images.length > 0 && (
-        <div className="mb-5 grid max-w-3xl grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Images on the quotation PDF">
-          {doc.images.map((img, n) => (
-            <img key={img.id} src={img.image} alt={`Quotation image ${n + 1}`} className="aspect-[16/9] w-full rounded-lg object-cover ring-1 ring-stone-200" />
-          ))}
-        </div>
-      )}
+      {'images' in doc &&
+        (
+          [
+            ['main', 'Images on the quotation PDF', 'Quotation image'],
+            ['garland', 'Garland images', 'Garland image'],
+          ] as const
+        ).map(([kind, label, alt]) => {
+          const shown = doc.images.filter((img) => (img.kind ?? 'main') === kind)
+          if (!shown.length) return null
+          return (
+            <div key={kind} className="mb-5 max-w-3xl">
+              {kind === 'garland' && <p className="mb-2 text-xs text-stone-500 uppercase">Garland images</p>}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label={label}>
+                {shown.map((img, n) => (
+                  <img key={img.id} src={img.image} alt={`${alt} ${n + 1}`} className="aspect-[16/9] w-full rounded-lg object-cover ring-1 ring-stone-200" />
+                ))}
+              </div>
+            </div>
+          )
+        })}
       <div className="overflow-x-auto">
         {/* Numbers never wrap and every column has the same gap, so figures line up cleanly. */}
         <table className="w-full min-w-[30rem] text-sm">
@@ -588,7 +759,9 @@ function DocBody({ doc }: { doc: Invoice | Quotation }) {
                 <td className="text-right whitespace-nowrap tabular-nums">
                   <Money value={i.rate} />
                 </td>
-                <td className="text-right whitespace-nowrap tabular-nums">{Number(i.discount) ? <Money value={i.discount} /> : <span className="text-stone-400">—</span>}</td>
+                <td className="text-right whitespace-nowrap tabular-nums">
+                  {Number(i.discount) ? <Money value={i.discount} /> : <span className="text-stone-400">—</span>}
+                </td>
                 <td className="text-right font-medium whitespace-nowrap tabular-nums">
                   <Money value={i.amount} />
                 </td>

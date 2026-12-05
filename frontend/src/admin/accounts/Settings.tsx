@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 
 import { useAuth } from '@/shared/auth/useAuth'
 import { Button } from '@/shared/ui/Button'
-import { CheckboxField, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
+import { CONTACT_PHONE_INPUT, CheckboxField, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
 
 import { FormError, QueryState } from '../kit'
 import { accounts, useAccountsMutation, useSettings, useTaxRates, type CompanyProfile } from './api'
@@ -40,10 +40,10 @@ function CompanyForm({ profile }: { profile: CompanyProfile }) {
         <Section title="Business & GST" intro="Printed on every invoice, quotation and receipt.">
           <TextField label="Legal name *" required {...register('legal_name')} />
           <TextField label="Trade / brand name" hint="Shown large on documents if set." {...register('trade_name')} />
-          <TextField label="GSTIN" maxLength={15} placeholder="33XXXXXXXXXXXXX" hint="Required before issuing invoices." {...register('gstin')} />
+          <TextField label="GSTIN" maxLength={15} placeholder="33AABCU9603R1ZU" hint="Required before issuing invoices." autoCapitalize="characters" spellCheck={false} className="[&_input]:uppercase" {...register('gstin')} />
           <TextField label="PAN" maxLength={10} {...register('pan')} />
           <SelectField label="State (for GST)" options={profile.states.map((s) => ({ value: s.code, label: `${s.code} - ${s.name}` }))} {...register('state_code')} />
-          <TextField label="Phone" {...register('phone')} />
+          <TextField label="Phone" hint="Mobile or landline" {...CONTACT_PHONE_INPUT} placeholder="98765 43210 or 0422 2345678" {...register('phone')} />
           <TextField label="Email" type="email" {...register('email')} />
           <TextField label="Authorised signatory" placeholder="Name printed under the signature" {...register('authorised_signatory')} />
           <TextAreaField label="Address" rows={3} className="sm:col-span-2" {...register('address')} />

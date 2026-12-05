@@ -121,3 +121,23 @@ export const CheckboxField = forwardRef<HTMLInputElement, CheckboxProps>(functio
     </label>
   )
 })
+
+/**
+ * Spread onto any phone input: only a 10-digit Indian mobile is accepted ("98765 43210", "+91 98765 43210",
+ * "09876543210", "919876543210"), so letters are refused before the form is sent. The server checks it too.
+ */
+export const PHONE_INPUT = {
+  type: 'tel',
+  inputMode: 'tel',
+  autoComplete: 'tel',
+  maxLength: 16,
+  pattern: String.raw`(?:\+?91[\s\-]*|0)?[6-9](?:[\s\-]*[0-9]){9}`,
+  title: 'Enter a 10-digit mobile number, e.g. 98765 43210',
+} as const
+
+/** A mobile or a landline with its STD code — for numbers that are only shown (website, documents). */
+export const CONTACT_PHONE_INPUT = {
+  ...PHONE_INPUT,
+  pattern: String.raw`(?:\+?91[\s\-]*|0)?[6-9](?:[\s\-]*[0-9]){9}|(?:\+?91[\s\-]*\(?|\(?0)[1-9](?:[\s\-\(\)]*[0-9]){9}`,
+  title: 'A mobile number (98765 43210) or a landline with its STD code (0422 2345678)',
+} as const

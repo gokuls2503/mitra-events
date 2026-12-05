@@ -1,9 +1,12 @@
 import clsx from 'clsx'
-import { Download, FileText } from 'lucide-react'
+import { Download, Eye, FileText, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { api, apiErrorMessage } from '@/shared/api/client'
 import { prettyPhone } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
+import { Modal } from '@/shared/ui/Modal'
+import { Spinner } from '@/shared/ui/Spinner'
 
 import { useClients, type Client } from '../crm/api'
 import type { InvoiceStatus, QuotationStatus } from './api'
@@ -70,6 +73,77 @@ export function FileButton({ url, label, params, kind = 'pdf' }: { url: string; 
     >
       {kind === 'pdf' ? <FileText className="size-4" /> : <Download className="size-4" />} {label}
     </Button>
+  )
+}
+
+/**
+ * Shows the finished PDF (images, items and totals exactly as printed) inside the page,
+ * so it can be checked before sending. Fetched fresh each time it opens.
+ */
+export function PreviewButton({ url, title }: { url: string; title: string }) {
+  const [open, setOpen] = useState(false)
+  const [state, setState] = useState<{ src: string | null; error: unknown; attempt: number }>({ src: null, error: null, attempt: 0 })
+
+  useEffect(() => {
+    if (!open) return
+    let blobUrl: string | null = null
+    let cancelled = false
+    api
+      .get<Blob>(url, { responseType: 'blob' })
+      .then((res) => {
+        if (cancelled) return
+        blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+        setState((s) => ({ ...s, src: blobUrl, error: null }))
+      })
+      .catch((error) => !cancelled && setState((s) => ({ ...s, error })))
+    return () => {
+      cancelled = true
+      if (blobUrl) URL.revokeObjectURL(blobUrl)
+    }
+  }, [open, url, state.attempt])
+
+  const close = () => {
+    setOpen(false)
+    setState((s) => ({ src: null, error: null, attempt: s.attempt }))
+  }
+
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)}>
+        <Eye className="size-4" /> Preview
+      </Button>
+      <Modal open={open} title={title} onClose={close} wide>
+        {state.error ? (
+          <div className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+            Couldn't prepare the preview. {apiErrorMessage(state.error)}
+            <button
+              onClick={() => setState((s) => ({ src: null, error: null, attempt: s.attempt + 1 }))}
+              className="ml-2 inline-flex h-11 items-center gap-1 underline"
+            >
+              <RefreshCw className="size-3.5" /> Try again
+            </button>
+          </div>
+        ) : state.src ? (
+          <div className="space-y-2">
+            {/* <object>, not <iframe>: the live site's security policy allows blob: PDFs only as objects. */}
+            {/* #navpanes=0 keeps the browser's page-thumbnail sidebar closed; only the pages show. */}
+            <object data={`${state.src}#navpanes=0`} type="application/pdf" aria-label={title} className="h-[75vh] w-full rounded-lg bg-stone-100 ring-1 ring-stone-200">
+              <p className="p-4 text-sm text-stone-600">This browser can't show the PDF here — use “Open full size” below.</p>
+            </object>
+            {/* Phones often show only the first page inside a frame; this opens the whole file. */}
+            <a href={state.src} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center text-sm text-brand-700 underline">
+              Open full size
+            </a>
+          </div>
+        ) : (
+          <div className="grid h-[75vh] place-items-center rounded-lg bg-stone-50" aria-busy="true">
+            <span className="flex flex-col items-center gap-2 text-sm text-stone-500">
+              <Spinner className="size-6 text-stone-400" /> Preparing preview…
+            </span>
+          </div>
+        )}
+      </Modal>
+    </>
   )
 }
 

@@ -309,7 +309,7 @@ function UploadButton({ categoryId, categoryName, onProgress }: { categoryId: nu
       <input
         id={inputId}
         type="file"
-        accept="image/*"
+        accept="image/*,.heic,.heif"
         multiple
         disabled={busy}
         className="sr-only"

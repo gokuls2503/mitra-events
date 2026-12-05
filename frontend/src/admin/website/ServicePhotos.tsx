@@ -8,7 +8,8 @@ import { api } from '@/shared/api/client'
 import type { CmsServiceImage } from './types'
 import { FormError } from '../kit'
 
-const MAX_MB = 5
+// The server shrinks and cleans each photo, then checks it is under 5 MB.
+const MAX_MB = 25
 
 /**
  * The extra slideshow photos on a service page. Changes save straight away (no Save button),
@@ -121,7 +122,7 @@ export function ServicePhotos({ serviceId }: { serviceId: number }) {
             id={id}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
             className="sr-only"
             onChange={(e) => {
               const files = [...(e.target.files ?? [])]
@@ -132,7 +133,7 @@ export function ServicePhotos({ serviceId }: { serviceId: number }) {
         </li>
       </ul>
       {isLoading && <p className="mt-2 text-xs text-stone-500">Loading photos…</p>}
-      <p className="mt-2 text-xs text-stone-500">JPG, PNG or WebP, under {MAX_MB} MB each. You can pick several at once.</p>
+      <p className="mt-2 text-xs text-stone-500">JPG, PNG, WebP or HEIC (iPhone) photos. You can pick several at once.</p>
       {error && !axios.isAxiosError(error) ? (
         <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error.message}</p>
       ) : (

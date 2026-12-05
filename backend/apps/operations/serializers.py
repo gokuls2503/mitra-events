@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from apps.accounts.models import Role, User
-from apps.core.fields import IndianPhoneField
+from apps.core.fields import IndianPhoneField, KeepCurrentField, clean_gstin
 from apps.crm.models import Booking
 
 from . import services
@@ -35,10 +35,7 @@ class VendorSerializer(serializers.ModelSerializer):
         ]
 
     def validate_gstin(self, value):
-        value = value.strip().upper()
-        if value and len(value) != 15:
-            raise serializers.ValidationError("GSTIN must be 15 characters.")
-        return value
+        return clean_gstin(value)
 
 
 class BookingMiniSerializer(serializers.ModelSerializer):
@@ -48,7 +45,7 @@ class BookingMiniSerializer(serializers.ModelSerializer):
 
 
 class AssignmentSerializer(serializers.ModelSerializer):
-    staff = serializers.PrimaryKeyRelatedField(queryset=team_members, required=False, allow_null=True)
+    staff = KeepCurrentField(team_members, "staff", required=False, allow_null=True)
     vendor = serializers.PrimaryKeyRelatedField(queryset=Vendor.objects.all(), required=False, allow_null=True)
     staff_name = serializers.CharField(source="staff.full_name", read_only=True, default=None)
     vendor_name = serializers.CharField(source="vendor.name", read_only=True, default=None)
@@ -97,13 +94,15 @@ class AssignmentSerializer(serializers.ModelSerializer):
         booking = attrs.get("booking", getattr(self.instance, "booking", None))
         if self.instance and "booking" in attrs and attrs["booking"] != self.instance.booking:
             raise serializers.ValidationError({"booking": "An assignment can't move to another event."})
+        if self.instance is None and booking and booking.status == Booking.Status.CANCELLED:
+            raise serializers.ValidationError({"booking": "This event is cancelled. No one can be assigned to it."})
         if staff and EventAssignment.objects.filter(booking=booking, staff=staff).exclude(pk=getattr(self.instance, "pk", None)).exists():
             raise serializers.ValidationError({"staff": f"{staff.full_name} is already on this event."})
         return attrs
 
 
 class TaskSerializer(serializers.ModelSerializer):
-    assigned_to = serializers.PrimaryKeyRelatedField(queryset=team_members, required=False, allow_null=True)
+    assigned_to = KeepCurrentField(team_members, "assigned_to", required=False, allow_null=True)
     assigned_to_name = serializers.CharField(source="assigned_to.full_name", read_only=True, default=None)
     completed_by_name = serializers.CharField(source="completed_by.full_name", read_only=True, default=None)
     booking_detail = BookingMiniSerializer(source="booking", read_only=True)

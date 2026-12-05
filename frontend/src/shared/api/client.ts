@@ -1,5 +1,7 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 
+import type { AuthUser } from '@/shared/auth/roles'
+
 /**
  * The access token lives only in memory. The refresh token is an httpOnly cookie
  * set by Django, so on a 401 we call /auth/refresh/ once and retry.
@@ -25,15 +27,31 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-// Several requests can 401 at once; they all wait on the same refresh call.
-let refreshing: Promise<string> | null = null
+export interface Session {
+  access: string
+  user: AuthUser
+}
 
-export function refreshAccessToken(): Promise<string> {
-  refreshing ??= axios
-    .post<{ access: string }>('/api/v1/auth/refresh/', null, { withCredentials: true })
+// Several requests can 401 at once; they all wait on the same refresh call.
+let refreshing: Promise<Session> | null = null
+
+const postRefresh = () => axios.post<Session>('/api/v1/auth/refresh/', null, { withCredentials: true })
+
+/**
+ * Renews the access token from the refresh cookie and returns it with the user.
+ * If another tab renewed the same cookie a moment earlier, the server answers "rotated";
+ * the browser then already holds the newer cookie, so one retry succeeds.
+ */
+export function refreshAccessToken(): Promise<Session> {
+  refreshing ??= postRefresh()
+    .catch(async (err: AxiosError<{ code?: string }>) => {
+      if (err.response?.data?.code !== 'rotated') throw err
+      await new Promise((r) => setTimeout(r, 300))
+      return postRefresh()
+    })
     .then((res) => {
       setAccessToken(res.data.access)
-      return res.data.access
+      return res.data
     })
     .finally(() => {
       refreshing = null
@@ -63,16 +81,39 @@ api.interceptors.response.use(
   },
 )
 
+/** 'invoice_date' → 'Invoice date'. */
+const fieldLabel = (field: string) => (field.charAt(0).toUpperCase() + field.slice(1)).replaceAll('_', ' ')
+
+/**
+ * The first message in a DRF error, however deeply nested, with where it was found:
+ * {"items": [{}, {"rate": ["…"]}]} → "Line 2 › Rate: …".
+ */
+function firstError(value: unknown, path: string[] = []): { path: string[]; message: string } | null {
+  if (typeof value === 'string') return { path, message: value }
+  if (Array.isArray(value)) {
+    for (const [n, v] of value.entries()) {
+      // A list of objects is a list of rows (e.g. invoice lines); a list of strings is messages.
+      const found = firstError(v, v && typeof v === 'object' && !Array.isArray(v) ? [...path, `Line ${n + 1}`] : path)
+      if (found) return found
+    }
+    return null
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const found = firstError(v, k === 'non_field_errors' || k === 'detail' ? path : [...path, fieldLabel(k)])
+      if (found) return found
+    }
+  }
+  return null
+}
+
 /** Turns a DRF error response into one readable message. */
 export function apiErrorMessage(error: unknown, fallback = 'Something went wrong.'): string {
   if (!axios.isAxiosError(error)) return fallback
-  const data = error.response?.data as Record<string, unknown> | string[] | undefined
+  const data = error.response?.data as unknown
   if (!data) return error.message || fallback
-  if (Array.isArray(data)) return String(data[0])
-  if (typeof data.detail === 'string') return data.detail
-  const first = Object.entries(data)[0]
-  if (!first) return fallback
-  const [field, value] = first
-  const msg = Array.isArray(value) ? value[0] : value
-  return field === 'non_field_errors' ? String(msg) : `${field}: ${msg}`
+  if (typeof data === 'string') return error.response?.status && error.response.status >= 500 ? fallback : data.slice(0, 300)
+  const found = firstError(data)
+  if (!found) return fallback
+  return found.path.length ? `${found.path.join(' › ')}: ${found.message}` : found.message
 }

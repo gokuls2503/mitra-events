@@ -1,24 +1,26 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from apps.core.choices import EventType
-from apps.core.models import AuditedModel, TimeStampedModel
+from apps.core.models import AuditedModel, LowercaseEmailMixin, TimeStampedModel
 
 
-class Client(AuditedModel):
+class Client(LowercaseEmailMixin, AuditedModel):
     """A customer. One per phone number — enquiries from a known number link to the same client."""
 
     name = models.CharField(max_length=120)
     phone = models.CharField(max_length=16, unique=True, help_text="Normalised +91XXXXXXXXXX")
     alt_phone = models.CharField(max_length=16, blank=True)
     email = models.EmailField(blank=True)
-    address = models.TextField(blank=True)
+    address = models.TextField(max_length=500, blank=True)
     city = models.CharField(max_length=60, blank=True, default="Coimbatore")
     gstin = models.CharField("GSTIN", max_length=15, blank=True, help_text="For business clients who need GST invoices")
-    notes = models.TextField(blank=True)
+    notes = models.TextField(max_length=2000, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -45,7 +47,7 @@ class EventTypesMixin:
         return ", ".join(labels.get(t, t) for t in self.event_types or ([self.event_type] if self.event_type else []))
 
 
-class Lead(EventTypesMixin, AuditedModel):
+class Lead(LowercaseEmailMixin, EventTypesMixin, AuditedModel):
     """An enquiry, from the website or entered by staff, moving through the sales pipeline."""
 
     class Status(models.TextChoices):
@@ -56,6 +58,7 @@ class Lead(EventTypesMixin, AuditedModel):
         NEGOTIATION = "NEGOTIATION", "Negotiation"
         WON = "WON", "Won"
         LOST = "LOST", "Lost"
+        CANCELLED = "CANCELLED", "Cancelled"  # the client called it off; can be moved back any time
 
     OPEN_STATUSES = [Status.NEW, Status.CONTACTED, Status.MEETING, Status.QUOTATION_SENT, Status.NEGOTIATION]
 
@@ -73,7 +76,9 @@ class Lead(EventTypesMixin, AuditedModel):
 
     name = models.CharField(max_length=120)
     phone = models.CharField(max_length=16)
-    extra_phones = models.JSONField(default=list, blank=True, help_text="Up to two more numbers, normalised +91XXXXXXXXXX")
+    extra_phones = models.JSONField(default=list, blank=True, help_text="Up to four more numbers, normalised +91XXXXXXXXXX")
+    # One tag per number, in order [phone, *extra_phones]: "P" primary, "B" bride, "G" groom, "" none.
+    phone_tags = models.JSONField(default=list, blank=True)
     email = models.EmailField(blank=True)
     client = models.ForeignKey(Client, null=True, blank=True, on_delete=models.PROTECT, related_name="leads")
     # The first event type chosen; kept for filters, analytics and booking conversion.
@@ -87,16 +92,16 @@ class Lead(EventTypesMixin, AuditedModel):
     setup_time = models.TimeField(null=True, blank=True, help_text="When the decor team must arrive")
     setup_date = models.DateField(null=True, blank=True, help_text="Day the decor team starts; blank means the event date")
     venue = models.CharField(max_length=200, blank=True)
-    venue_address = models.TextField(blank=True)
+    venue_address = models.TextField(max_length=500, blank=True)
     coordinator = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="coordinated_leads"
     )
     # Typed by hand on Edit enquiry and carried to the event; `coordinator` above is the app user.
     coordinator_text = models.CharField("coordinator", max_length=120, blank=True)
     coordinator_phone = models.CharField(max_length=20, blank=True)
-    guest_count = models.PositiveIntegerField(null=True, blank=True)
-    budget = models.DecimalField(max_digits=12, decimal_places=0, null=True, blank=True)
-    message = models.TextField(blank=True)
+    guest_count = models.PositiveIntegerField(null=True, blank=True, validators=[MaxValueValidator(100000)])
+    budget = models.DecimalField(max_digits=12, decimal_places=0, null=True, blank=True, validators=[MinValueValidator(0)])
+    message = models.TextField(max_length=2000, blank=True)
 
     service = models.ForeignKey("website.Service", null=True, blank=True, on_delete=models.SET_NULL)
     package = models.ForeignKey("website.Package", null=True, blank=True, on_delete=models.SET_NULL)
@@ -117,6 +122,10 @@ class Lead(EventTypesMixin, AuditedModel):
 
     def __str__(self):
         return f"{self.name} — {self.event_types_label or 'enquiry'}"
+
+    def save(self, *args, **kwargs):
+        self.venue = " ".join((self.venue or "").split())  # "Sri  Krishna Hall " → "Sri Krishna Hall"
+        super().save(*args, **kwargs)  # halls are entered under Venues first; leads pick from them
 
     @property
     def is_open(self):
@@ -142,7 +151,7 @@ class LeadActivity(models.Model):
 
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="activities")
     kind = models.CharField(max_length=20, choices=Kind.choices)
-    text = models.TextField(blank=True)
+    text = models.TextField(max_length=5000, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
@@ -208,9 +217,9 @@ class Booking(EventTypesMixin, AuditedModel):
     setup_time = models.TimeField(null=True, blank=True, help_text="When the decor team must arrive")
     setup_date = models.DateField(null=True, blank=True, help_text="Day decoration starts; blank means the event date")
     venue = models.CharField(max_length=200)
-    venue_address = models.TextField(blank=True)
-    guest_count = models.PositiveIntegerField(null=True, blank=True)
-    agreed_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, help_text="Before GST")
+    venue_address = models.TextField(max_length=500, blank=True)
+    guest_count = models.PositiveIntegerField(null=True, blank=True, validators=[MaxValueValidator(100000)])
+    agreed_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)], help_text="Before GST")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.CONFIRMED, db_index=True)
     coordinator = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="coordinated_bookings"
@@ -218,13 +227,31 @@ class Booking(EventTypesMixin, AuditedModel):
     # Typed by hand and shown on the event; `coordinator` above is the app user who gets access and tasks.
     coordinator_text = models.CharField("coordinator", max_length=120, blank=True)
     coordinator_phone = models.CharField(max_length=20, blank=True)
-    notes = models.TextField(blank=True)
+    notes = models.TextField(max_length=2000, blank=True)
 
     class Meta:
         ordering = ["event_date", "start_time"]
 
     def __str__(self):
         return f"{self.number} {self.title}"
+
+
+class Venue(AuditedModel):
+    """A hall that refers clients. Its enquiries are the leads marked "Hall referral" whose venue
+    is this hall's name (ignoring capitals and spaces), including leads typed before it was saved."""
+
+    name = models.CharField("hall name", max_length=200)
+    incharge_name = models.CharField("in-charge", max_length=120, blank=True)
+    incharge_phone = models.CharField("in-charge number", max_length=20, blank=True)
+    place = models.CharField(max_length=120, blank=True, help_text="Area or town, e.g. RS Puram")
+    notes = models.TextField(max_length=2000, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(Lower("name"), name="venue_name_unique_ci")]
+
+    def __str__(self):
+        return self.name
 
 
 # --- Lead references: design images, venue photos and materials --------------------
@@ -235,6 +262,7 @@ class LeadImage(models.Model):
     class Section(models.TextChoices):
         DESIGN = "design", "Design reference"
         STAGE = "stage", "Stage / venue"
+        GARLAND = "garland", "Garland"
 
     class Source(models.TextChoices):
         OURS = "ours", "Our reference"
@@ -288,7 +316,12 @@ class LeadItem(TimeStampedModel):
     """A material needed for this lead's decoration. Name, unit and rate are copied from the
     catalog when picked, so later catalog changes don't rewrite what was planned."""
 
+    class Section(models.TextChoices):
+        ITEMS = "items", "Items"
+        GARLAND = "garland", "Garland"
+
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="items")
+    section = models.CharField(max_length=10, choices=Section.choices, default=Section.ITEMS, db_index=True)
     catalog_item = models.ForeignKey(MaterialCatalog, null=True, blank=True, on_delete=models.SET_NULL, related_name="lead_items")
     name = models.CharField(max_length=120)
     unit = models.CharField(max_length=20, blank=True)

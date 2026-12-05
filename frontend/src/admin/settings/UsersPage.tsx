@@ -10,7 +10,7 @@ import { api, apiErrorMessage } from '@/shared/api/client'
 import { useAuth } from '@/shared/auth/useAuth'
 import { ROLE_LABELS, ROLES, type Role } from '@/shared/auth/roles'
 import { Button } from '@/shared/ui/Button'
-import { SelectField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, SelectField, TextField } from '@/shared/ui/Field'
 import { Modal } from '@/shared/ui/Modal'
 import { Spinner } from '@/shared/ui/Spinner'
 
@@ -146,7 +146,7 @@ function UserForm({ user, onDone }: { user: StaffUser | null; onDone: () => void
     <form onSubmit={handleSubmit((v) => mutation.mutate(v))} className="space-y-4" noValidate>
       <TextField label="Full name" error={errors.full_name?.message} {...register('full_name')} />
       <TextField label="Email" type="email" error={errors.email?.message} {...register('email')} />
-      <TextField label="Phone" type="tel" {...register('phone')} />
+      <TextField label="Phone" {...PHONE_INPUT} placeholder="98765 43210" {...register('phone')} />
       <SelectField label="Role" options={roleOptions} disabled={isSelf} {...register('role')} />
       <TextField
         label={user ? 'New password' : 'Password'}

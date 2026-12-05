@@ -4,7 +4,7 @@ import type { EventType } from '@/public/api'
 import { api } from '@/shared/api/client'
 import type { Role } from '@/shared/auth/roles'
 
-export type LeadStatus = 'NEW' | 'CONTACTED' | 'MEETING' | 'QUOTATION_SENT' | 'NEGOTIATION' | 'WON' | 'LOST'
+export type LeadStatus = 'NEW' | 'CONTACTED' | 'MEETING' | 'QUOTATION_SENT' | 'NEGOTIATION' | 'WON' | 'LOST' | 'CANCELLED'
 export type LeadSource = 'WEBSITE' | 'ESTIMATOR' | 'PHONE' | 'WHATSAPP' | 'WALK_IN' | 'INSTAGRAM' | 'FACEBOOK' | 'REFERRAL' | 'HALL_REFERRAL' | 'OTHER'
 export type BookingStatus = 'CONFIRMED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
 export type FollowUpKind = 'CALL' | 'WHATSAPP' | 'MEETING' | 'SITE_VISIT' | 'EMAIL'
@@ -29,6 +29,8 @@ export interface Lead {
   phone: string
   /** Up to two more numbers, +91XXXXXXXXXX. */
   extra_phones: string[]
+  /** One per number in [phone, ...extra_phones]: P primary, B bride, G groom, '' none. */
+  phone_tags: string[]
   email: string
   client: number | null
   client_name: string | null
@@ -217,6 +219,62 @@ export const useClients = (params: Params) =>
 export const useClient = (id: number) =>
   useQuery({ queryKey: ['crm', 'client', id], queryFn: async () => (await api.get<Client>(`/crm/clients/${id}/`)).data })
 
+export interface Venue {
+  id: number
+  name: string
+  incharge_name: string
+  incharge_phone: string
+  place: string
+  notes: string
+  /** Enquiries marked "Hall referral" with this hall as their venue: all of them, won and lost. */
+  lead_count: number
+  won_count: number
+  lost_count: number
+  created_at: string
+}
+
+export interface VenueLead {
+  id: number
+  name: string
+  status: LeadStatus
+  status_label: string
+  event_date: string | null
+  assigned_to_name: string | null
+  created_at: string
+  source: LeadSource
+  source_label: string
+  booking: {
+    id: number
+    number: string
+    title: string
+    status: BookingStatus
+    status_label: string
+    event_date: string
+    agreed_amount: string | null
+  } | null
+}
+
+export const useVenues = (params: Params) =>
+  useQuery({
+    queryKey: ['crm', 'venues', clean(params)],
+    queryFn: async () => (await api.get<Page<Venue>>('/crm/venues/', { params: clean(params) })).data,
+    placeholderData: keepPreviousData,
+  })
+
+export const useVenue = (id: number) =>
+  useQuery({ queryKey: ['crm', 'venue', id], queryFn: async () => (await api.get<Venue>(`/crm/venues/${id}/`)).data })
+
+export const useVenueLeads = (id: number) =>
+  useQuery({ queryKey: ['crm', 'venue', id, 'leads'], queryFn: async () => (await api.get<VenueLead[]>(`/crm/venues/${id}/leads/`)).data })
+
+/** Saved hall names, offered as suggestions in a lead's Venue box so counts match. */
+export const useVenueNames = () =>
+  useQuery({
+    queryKey: ['crm', 'venues', 'names'],
+    queryFn: async () => (await api.get<Page<Venue>>('/crm/venues/', { params: { page_size: 500 } })).data.results.map((v) => v.name),
+    staleTime: 60_000,
+  })
+
 export const useBookings = (params: Params) =>
   useQuery({
     queryKey: ['crm', 'bookings', clean(params)],
@@ -266,6 +324,9 @@ export const crm = {
   completeFollowUp: async ({ id, outcome }: { id: number; outcome: string }) =>
     (await api.post<FollowUp>(`/crm/follow-ups/${id}/complete/`, { outcome })).data,
   deleteFollowUp: (id: number) => api.delete(`/crm/follow-ups/${id}/`),
+  saveVenue: async ({ id, ...data }: Partial<Venue>) =>
+    (id ? await api.patch<Venue>(`/crm/venues/${id}/`, data) : await api.post<Venue>('/crm/venues/', data)).data,
+  deleteVenue: (id: number) => api.delete(`/crm/venues/${id}/`),
   saveClient: async ({ id, ...data }: Partial<Client>) =>
     (id ? await api.patch<Client>(`/crm/clients/${id}/`, data) : await api.post<Client>('/crm/clients/', data)).data,
   saveBooking: async ({ id, ...data }: Partial<Booking>) =>

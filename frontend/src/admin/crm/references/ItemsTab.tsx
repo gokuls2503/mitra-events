@@ -20,6 +20,7 @@ import {
   useSaveToMaterials,
   useUpdateItem,
   type Category,
+  type ItemSection,
   type LeadItem,
   type Material,
 } from './api'
@@ -28,10 +29,10 @@ const INPUT = 'h-11 w-full rounded-lg border border-stone-300 bg-white px-2.5 te
 
 const amountOf = (qty: string, rate: string) => Math.round((Number(qty) || 0) * (Number(rate) || 0) * 100) / 100
 
-export function ItemsTab({ leadId, canWrite }: { leadId: number; canWrite: boolean }) {
+export function ItemsTab({ leadId, canWrite, section = 'items' }: { leadId: number; canWrite: boolean; section?: ItemSection }) {
   const { hasRole } = useAuth()
   const canSaveToMaterials = canWrite && hasRole('OWNER', 'MANAGER')
-  const { data, isLoading, error, refetch } = useLeadItems(leadId)
+  const { data, isLoading, error, refetch } = useLeadItems(leadId, section)
   const [saving, setSaving] = useState<LeadItem | null>(null)
   // Local edits so amounts and the total update instantly while saves happen in the background.
   const [edits, setEdits] = useState<Record<number, { qty: string; rate: string }>>({})
@@ -41,7 +42,7 @@ export function ItemsTab({ leadId, canWrite }: { leadId: number; canWrite: boole
 
   return (
     <div className="space-y-4">
-      {canWrite && <AddItemForm leadId={leadId} />}
+      {canWrite && <AddItemForm leadId={leadId} section={section} />}
 
       {isLoading && (
         <div className="space-y-2" aria-busy="true">
@@ -60,7 +61,9 @@ export function ItemsTab({ leadId, canWrite }: { leadId: number; canWrite: boole
       )}
       {data && rows.length === 0 && (
         <div className="rounded-xl border-2 border-dashed border-stone-200 px-4 py-10 text-center text-sm text-stone-500">
-          No materials yet. Add flowers, drapes, lights and other items this decoration needs.
+          {section === 'garland'
+            ? 'No garlands yet. Add the garlands and flowers needed — rose, jasmine, marigold and so on.'
+            : 'No materials yet. Add flowers, drapes, lights and other items this decoration needs.'}
         </div>
       )}
 
@@ -88,7 +91,7 @@ export function ItemsTab({ leadId, canWrite }: { leadId: number; canWrite: boole
             ))}
           </ul>
           <div className="mt-3 flex items-baseline justify-end gap-4 border-t border-stone-200 pt-3">
-            <span className="text-sm text-stone-600">Materials total</span>
+            <span className="text-sm text-stone-600">{section === 'garland' ? 'Garland total' : 'Materials total'}</span>
             <span className="font-display text-2xl font-semibold text-stone-900">{formatAmount(total)}</span>
           </div>
         </div>
@@ -212,7 +215,7 @@ function ItemRow({
 }
 
 /** Name field with catalog suggestions. Picking one fills unit and rate; typing a new name makes a custom item. */
-function AddItemForm({ leadId }: { leadId: number }) {
+function AddItemForm({ leadId, section }: { leadId: number; section: ItemSection }) {
   const listId = useId()
   const { data: materials } = useMaterials({ active: true })
   const { data: choices } = useMaterialChoices()
@@ -258,7 +261,7 @@ function AddItemForm({ leadId }: { leadId: number }) {
       onSubmit={(e) => {
         e.preventDefault()
         if (!canAdd) return
-        add.mutate({ catalog_item: picked?.id ?? null, name: name.trim(), unit: unit.trim(), qty, rate }, { onSuccess: reset })
+        add.mutate({ section, catalog_item: picked?.id ?? null, name: name.trim(), unit: unit.trim(), qty, rate }, { onSuccess: reset })
       }}
     >
       <div className="grid grid-cols-[1fr_1fr] gap-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_6.5rem_6rem]">
@@ -274,7 +277,7 @@ function AddItemForm({ leadId }: { leadId: number }) {
             aria-expanded={open && suggestions.length > 0}
             aria-controls={`${listId}-list`}
             aria-activedescendant={open && suggestions[active] ? `${listId}-opt-${suggestions[active].id}` : undefined}
-            placeholder={hasCatalog ? 'Start typing to search Materials' : 'e.g. Plates'}
+            placeholder={hasCatalog ? 'Start typing to search Materials' : section === 'garland' ? 'e.g. Rose garland' : 'e.g. Plates'}
             onFocus={() => setOpen(true)}
             onBlur={() => setTimeout(() => setOpen(false), 150)}
             onChange={(e) => {
@@ -305,7 +308,11 @@ function AddItemForm({ leadId }: { leadId: number }) {
         {/* In the normal flow (not floating), so the list scrolls with the drawer and is never cut off.
             Right under the name on phones; full width below the row from `sm`. */}
         {open && suggestions.length > 0 && (
-          <ul id={`${listId}-list`} role="listbox" className="col-span-2 -mt-1 divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white shadow-sm sm:order-last sm:col-span-4">
+          <ul
+            id={`${listId}-list`}
+            role="listbox"
+            className="col-span-2 -mt-1 divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white shadow-sm sm:order-last sm:col-span-4"
+          >
             {suggestions.map((m, i) => (
               <li
                 key={m.id}
@@ -358,9 +365,7 @@ function AddItemForm({ leadId }: { leadId: number }) {
         </Button>
         {picked && <span className="text-xs text-stone-500">From Materials — unit is fixed; you can change the rate for this lead.</span>}
         {name.trim() && !picked && !(open && suggestions.length > 0) && (
-          <span className="text-xs text-amber-700">
-            “{name.trim()}” isn't in Materials — pick a unit and rate to add it as a custom item.
-          </span>
+          <span className="text-xs text-amber-700">“{name.trim()}” isn't in Materials — pick a unit and rate to add it as a custom item.</span>
         )}
         {!hasCatalog && materials && <span className="text-xs text-stone-500">The materials list is empty — add items under Tasks & vendors › Materials.</span>}
       </div>
@@ -401,8 +406,7 @@ function SaveToMaterialsForm({ leadId, item, onDone }: { leadId: number; item: L
     >
       {existing ? (
         <p className="text-sm text-stone-700">
-          “{existing.name}” is already in Materials. This item will be linked to it, so it shows as “From Materials”. Its quantity and rate on this lead stay
-          the same.
+          “{existing.name}” is already in Materials. This item will be linked to it, so it shows as “From Materials”. Its quantity and rate on this lead stay the same.
         </p>
       ) : (
         <>

@@ -23,6 +23,8 @@ const LeadsPage = lazy(() => import('./crm/LeadsPage'))
 const LeadDetailPage = lazy(() => import('./crm/LeadDetailPage'))
 const FollowUpsPage = lazy(() => import('./crm/FollowUpsPage'))
 const ClientsPage = lazy(() => import('./crm/ClientsPage'))
+const VenuesPage = lazy(() => import('./crm/VenuesPage'))
+const VenueDetailPage = lazy(() => import('./crm/VenueDetailPage'))
 const ClientDetailPage = lazy(() => import('./crm/ClientDetailPage'))
 const EventsPage = lazy(() => import('./events/EventsPage'))
 const BookingDetailPage = lazy(() => import('./events/BookingDetailPage'))
@@ -103,6 +105,8 @@ export default function AdminApp() {
               <Route path="follow-ups" element={<FollowUpsPage />} />
               <Route path="clients" element={<ClientsPage />} />
               <Route path="clients/:id" element={<ClientDetailPage />} />
+              <Route path="venues" element={<VenuesPage />} />
+              <Route path="venues/:id" element={<VenueDetailPage />} />
             </Route>
             <Route
               path="materials"
@@ -135,7 +139,7 @@ export default function AdminApp() {
                 </RequireAuth>
               }
             >
-              <Route index element={<Navigate to="invoices" replace />} />
+              <Route index element={<Navigate to="quotations" replace />} />
               <Route path="invoices" element={<A.Invoices />} />
               <Route path="invoices/new" element={<A.NewInvoice />} />
               <Route path="invoices/:id" element={<A.Invoice />} />

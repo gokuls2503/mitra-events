@@ -33,7 +33,7 @@ def item(rate):
 @pytest.fixture
 def books(db):
     p = CompanyProfile.load()
-    p.gstin = "33AAAAA0000A1Z5"
+    p.gstin = "33AAAAA0000A1Z9"
     p.save()
     client = Client.objects.create(name="Kavya", phone="+919876543210")
     staff = user(Role.STAFF)

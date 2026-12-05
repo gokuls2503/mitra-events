@@ -24,12 +24,16 @@ async function decode(file: File): Promise<CanvasImageSource & { width: number; 
   }
 }
 
+const isHeic = (file: File) => /\.(heic|heif)$/i.test(file.name) || /image\/hei[cf]/i.test(file.type)
+
 export async function compressImage(file: File): Promise<Blob> {
   let source: CanvasImageSource & { width: number; height: number }
   try {
     source = await decode(file)
   } catch {
-    throw new Error(`Couldn't read “${file.name}”. Choose a JPEG or PNG photo.`)
+    // Most browsers other than Safari can't open iPhone HEIC photos; the server converts them instead.
+    if (isHeic(file)) return file
+    throw new Error(`Couldn't read “${file.name}”. Choose a JPEG, PNG or HEIC photo.`)
   }
   const scale = Math.min(1, MAX_SIDE / Math.max(source.width, source.height))
   const width = Math.round(source.width * scale)

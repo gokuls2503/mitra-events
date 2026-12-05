@@ -46,12 +46,12 @@ export function FormError({ error }: { error: unknown }) {
 }
 
 /** Two-step delete: no browser confirm() dialogs. */
-export function DeleteButton({ onDelete, pending }: { onDelete: () => void; pending?: boolean }) {
+export function DeleteButton({ onDelete, pending, label = 'Delete' }: { onDelete: () => void; pending?: boolean; label?: string }) {
   const [armed, setArmed] = useState(false)
   if (!armed)
     return (
-      <Button type="button" variant="ghost" className="text-red-600" onClick={() => setArmed(true)}>
-        Delete
+      <Button type="button" variant="ghost" className="text-red-600! hover:bg-red-50!" onClick={() => setArmed(true)}>
+        {label}
       </Button>
     )
   return (

@@ -4,7 +4,7 @@ import { useEffect, useState, type DragEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '@/shared/auth/useAuth'
-import { daysUntil, fmtDate, fmtShortDate, fromNow, isPast } from '@/shared/dates'
+import { fmtDate, fmtShortDate, fromNow, isPast } from '@/shared/dates'
 import { formatINR, prettyPhone } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
 import { Spinner } from '@/shared/ui/Spinner'
@@ -12,8 +12,9 @@ import { Spinner } from '@/shared/ui/Spinner'
 import { EmptyState, Pagination, QueryState, TABLE, TABLE_WRAP, THEAD } from '../kit'
 import { crm, useCrmMutation, useLeads, usePipeline, useTeam, type Lead, type LeadStatus, type Params } from './api'
 import { NewLeadDialog, StatusDialog } from './dialogs'
-import { EVENT_TYPES, LEAD_SOURCES, LEAD_STATUS_ACCENT, LEAD_STATUSES } from './labels'
+import { EVENT_TYPES, LEAD_SOURCES, LEAD_STATUS_ACCENT, LEAD_STATUS_DATE, LEAD_STATUSES } from './labels'
 import { LeadStatusPill } from './StatusPills'
+import { PhoneTagBadge } from './MobileNumbers'
 
 type View = 'board' | 'list'
 const VIEW_KEY = 'mitra.crm.leadsView'
@@ -153,7 +154,7 @@ function FilterSelect({ label, value, onChange, children }: { label: string; val
 function Board({ filters }: { filters: Params }) {
   const { hasRole } = useAuth()
   const navigate = useNavigate()
-  const { data, isLoading, error } = useLeads({ ...filters, board: true, page_size: 500, ordering: 'name' })
+  const { data, isLoading, error } = useLeads({ ...filters, board: true, page_size: 500, ordering: 'date' })
   const { data: pipeline } = usePipeline({ ...filters, board: true })
   const statusMutation = useCrmMutation(crm.changeStatus)
   const [dragOver, setDragOver] = useState<LeadStatus | null>(null)
@@ -221,7 +222,7 @@ function Board({ filters }: { filters: Params }) {
                   ))}
                   {column.length === 0 && <li className="px-2 py-6 text-center text-xs text-stone-400">No leads</li>}
                 </ul>
-                {(value === 'WON' || value === 'LOST') && <p className="px-3 pb-2 text-[11px] text-stone-400">Last 30 days</p>}
+                {(value === 'WON' || value === 'LOST' || value === 'CANCELLED') && <p className="px-3 pb-2 text-[11px] text-stone-400">Last 30 days</p>}
               </section>
             )
           })}
@@ -256,19 +257,26 @@ function LeadCard({ lead, draggable }: { lead: Lead; draggable: boolean }) {
       <Link to={`/admin/crm/leads/${lead.id}`} className="block p-3" draggable={false}>
         <div className="flex items-start justify-between gap-2">
           <p className="leading-tight font-medium text-stone-900">
+            {lead.venue && <span className="font-normal text-stone-900">{lead.venue} · </span>}
             {lead.name}
-            {lead.venue && <span className="font-normal text-stone-500"> · {lead.venue}</span>}
           </p>
-          {initials ? (
-            <span title={lead.assigned_to_detail?.full_name} className="grid size-6 shrink-0 place-items-center rounded-full bg-brand-100 text-[10px] font-semibold text-brand-700">
-              {initials}
-            </span>
-          ) : (
-            <span className="shrink-0 rounded bg-amber-100 px-1 text-[10px] text-amber-800">Unassigned</span>
-          )}
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            {initials ? (
+              <span title={lead.assigned_to_detail?.full_name} className="grid size-6 place-items-center rounded-full bg-brand-100 text-[10px] font-semibold text-brand-700">
+                {initials}
+              </span>
+            ) : (
+              <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800">Unassigned</span>
+            )}
+            {lead.event_date && (
+              <span title="Event date" className={clsx('rounded px-1.5 py-0.5 leading-tight font-semibold whitespace-nowrap', LEAD_STATUS_DATE[lead.status])}>
+                {fmtShortDate(lead.event_date)}
+              </span>
+            )}
+          </div>
         </div>
         <p className="mt-1 text-xs text-stone-500">
-          {[lead.event_type_label, lead.event_date && fmtShortDate(lead.event_date), lead.guest_count && `${lead.guest_count} guests`]
+          {[lead.event_type_label, lead.guest_count && `${lead.guest_count} guests`]
             .filter(Boolean)
             .join(' · ')}
         </p>
@@ -293,7 +301,7 @@ function LeadCard({ lead, draggable }: { lead: Lead; draggable: boolean }) {
 function LeadList({ filters }: { filters: Params }) {
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
-  const { data, isLoading, error, isFetching } = useLeads({ ...filters, status, page, page_size: PAGE_SIZE, ordering: 'name' })
+  const { data, isLoading, error, isFetching } = useLeads({ ...filters, status, page, page_size: PAGE_SIZE, ordering: 'date' })
 
   return (
     <div>
@@ -337,8 +345,11 @@ function LeadList({ filters }: { filters: Params }) {
                       <Link to={`/admin/crm/leads/${l.id}`} className="font-medium text-brand-800 hover:underline">
                         {l.name}
                       </Link>
-                      {l.venue && <span className="text-stone-500"> · {l.venue}</span>}
-                      <span className="block text-xs text-stone-500">{prettyPhone(l.phone)}</span>
+                      {l.venue && <span className="text-stone-900"> · {l.venue}</span>}
+                      <span className="flex items-center gap-1 text-xs text-stone-500">
+                        {prettyPhone(l.phone)}
+                        <PhoneTagBadge tag={l.phone_tags?.[0]} className="size-4 text-[10px]" />
+                      </span>
                     </td>
                     <td className="px-4 py-3">
                       <LeadStatusPill status={l.status} label={l.status_label} />
@@ -346,7 +357,7 @@ function LeadList({ filters }: { filters: Params }) {
                     <td className="px-4 py-3">
                       {l.event_type_label || '—'}
                       {l.event_date && (
-                        <span className={clsx('block text-xs', daysUntil(l.event_date) < 0 ? 'text-red-600' : 'text-stone-500')}>{fmtDate(l.event_date)}</span>
+                        <span className={clsx('mt-1 block w-fit rounded px-1.5 py-0.5 text-sm font-semibold', LEAD_STATUS_DATE[l.status])}>{fmtDate(l.event_date)}</span>
                       )}
                     </td>
                     <td className="px-4 py-3">{formatINR(l.budget) || '—'}</td>

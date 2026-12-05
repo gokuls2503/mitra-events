@@ -8,7 +8,7 @@ import { useAuth } from '@/shared/auth/useAuth'
 import { fmtDate } from '@/shared/dates'
 import { formatINR, prettyPhone, telLink, waLink } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
-import { CheckboxField, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, CheckboxField, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
 import { Modal } from '@/shared/ui/Modal'
 
 import { DeleteButton, EmptyState, FormError, Pagination, QueryState, TABLE, TABLE_WRAP, THEAD } from '../kit'
@@ -189,12 +189,12 @@ function VendorForm({ vendor, onDone }: { vendor?: Vendor; onDone: () => void })
         <TextField label="Business name *" required {...register('name')} />
         <SelectField label="Category" options={VENDOR_CATEGORIES} {...register('category')} />
         <TextField label="Contact person" {...register('contact_person')} />
-        <TextField label="Mobile *" type="tel" required {...register('phone')} />
-        <TextField label="Alternate phone" type="tel" {...register('alt_phone')} />
+        <TextField label="Mobile *" {...PHONE_INPUT} required {...register('phone')} />
+        <TextField label="Alternate phone" {...PHONE_INPUT} {...register('alt_phone')} />
         <TextField label="Email" type="email" {...register('email')} />
         <TextAreaField label="Address" rows={2} {...register('address')} />
         <div className="space-y-4">
-          <TextField label="GSTIN" maxLength={15} hint="Needed later for purchase bills with GST." {...register('gstin')} />
+          <TextField label="GSTIN" maxLength={15} placeholder="33AABCU9603R1ZU" hint="Needed later for purchase bills with GST." autoCapitalize="characters" spellCheck={false} className="[&_input]:uppercase" {...register('gstin')} />
           <CheckboxField label="Active" hint="Inactive vendors can't be assigned to new events." {...register('is_active')} />
         </div>
         <TextAreaField label="Notes" rows={2} className="sm:col-span-2" placeholder="Rates, quality, reliability…" {...register('notes')} />

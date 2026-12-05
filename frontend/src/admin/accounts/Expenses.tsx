@@ -158,7 +158,7 @@ export function ExpenseForm({ expense, presetBooking, onDone }: { expense?: Expe
 
   return (
     <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
-      <DateField label="Date" required value={f.date} onChange={(value) => set('date')({ target: { value } })} />
+      <DateField label="Date" required value={f.date} max={todayISO()} onChange={(value) => set('date')({ target: { value } })} />
       <SelectField
         label="Expense head *"
         required

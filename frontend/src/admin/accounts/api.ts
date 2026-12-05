@@ -23,6 +23,7 @@ export interface CompanyProfile {
   state_name: string
   address: string
   phone: string
+  alt_phone: string
   email: string
   bank_name: string
   bank_account_name: string
@@ -99,6 +100,8 @@ interface SalesDoc {
   client: number
   client_name: string
   client_phone: string
+  /** Number printed on this document; '' means the client's own number. */
+  phone: string
   client_gstin: string
   booking: number | null
   booking_title: string | null
@@ -120,6 +123,21 @@ interface SalesDoc {
   created_at: string
 }
 
+/** Regular quotation photos, or the separate garland photos. */
+export type QuotationImageKind = 'main' | 'garland'
+
+/** A quotation row: up to three photos, a description and an optional rate. */
+export interface QuotationEntry {
+  id: number
+  description: string
+  rate: string | null
+  /** Always three photo slots, each a URL or null. */
+  images: (string | null)[]
+  /** Printed size of each photo in cm (set by the owner); null = standard size. */
+  photo_width: string | null
+  photo_height: string | null
+}
+
 export interface Quotation extends SalesDoc {
   number: string
   lead: number | null
@@ -130,8 +148,10 @@ export interface Quotation extends SalesDoc {
   date: string
   valid_until: string | null
   status: QuotationStatus
-  /** Up to two photos printed side by side on the PDF. */
-  images: { id: number; image: string }[]
+  venue: string
+  entries: QuotationEntry[]
+  /** Older layout's photos (kept; now copied into rows). */
+  images: { id: number; image: string; kind: QuotationImageKind }[]
 }
 
 export interface Allocation {
@@ -255,10 +275,7 @@ export const useTaxRates = () =>
 export const useGroups = () =>
   useQuery({ queryKey: ['accounts', 'groups'], queryFn: async () => (await api.get<AccountGroup[]>('/accounts/groups/')).data, staleTime: 5 * 60_000 })
 export const useLedgers = (params: Params = {}) =>
-  useQuery({
-    queryKey: ['accounts', 'ledgers', clean(params)],
-    queryFn: async () => (await api.get<Ledger[]>('/accounts/ledgers/', { params: clean(params) })).data,
-  })
+  useQuery({ queryKey: ['accounts', 'ledgers', clean(params)], queryFn: async () => (await api.get<Ledger[]>('/accounts/ledgers/', { params: clean(params) })).data })
 
 export interface LedgerStatement {
   ledger: { id: number; name: string; group: string }
@@ -266,17 +283,7 @@ export interface LedgerStatement {
   closing: DrCr
   total_debit: string
   total_credit: string
-  rows: {
-    date: string
-    entry_id: number
-    number: string
-    voucher_type: string
-    particulars: string
-    narration: string
-    debit: string
-    credit: string
-    balance: DrCr
-  }[]
+  rows: { date: string; entry_id: number; number: string; voucher_type: string; particulars: string; narration: string; debit: string; credit: string; balance: DrCr }[]
 }
 
 export const useLedgerStatement = (id: number, from: string, to: string) =>
@@ -337,12 +344,19 @@ export const accounts = {
   deleteLedger: (id: number) => api.delete(`/accounts/ledgers/${id}/`),
   saveQuotation: (data: Body & { id?: number }) => save<Quotation>('quotations', data),
   deleteQuotation: (id: number) => api.delete(`/accounts/quotations/${id}/`),
-  uploadQuotationImage: (id: number, file: Blob, name: string) => {
+  uploadQuotationImage: (id: number, file: Blob, name: string, kind: QuotationImageKind = 'main') => {
     const form = new FormData()
     form.append('image', file, name)
+    form.append('kind', kind)
     return api.post(`/accounts/quotations/${id}/images/`, form)
   },
   deleteQuotationImage: (id: number, imageId: number) => api.delete(`/accounts/quotations/${id}/images/${imageId}/`),
+  uploadEntryImage: (id: number, entryId: number, slot: number, file: Blob) => {
+    const form = new FormData()
+    form.append('image', file, 'photo.jpg')
+    form.append('slot', String(slot))
+    return api.post(`/accounts/quotations/${id}/entries/${entryId}/image/`, form)
+  },
   quotationStatus: ({ id, status }: { id: number; status: QuotationStatus }) => post<Quotation>(`/accounts/quotations/${id}/set-status/`, { status }),
   convertQuotation: (id: number) => post<Invoice>(`/accounts/quotations/${id}/convert/`),
   saveInvoice: (data: Body & { id?: number }) => save<Invoice>('invoices', data),

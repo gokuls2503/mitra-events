@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 from apps.accounts.models import Role
 from apps.core.permissions import RoleAccess
 from apps.crm.models import Lead
-from apps.crm.services import create_lead
+from apps.crm.services import receive_enquiry
 
 from . import serializers as s
 from .estimator import calculate_estimate
@@ -157,7 +157,8 @@ class EnquiryView(PublicMixin, APIView):
                 if estimate["guests"]:
                     data.setdefault("guest_count", estimate["guests"])
 
-        create_lead(
+        # A repeat from the same number within a day joins the lead it already has.
+        receive_enquiry(
             **data,
             estimate=estimate,
             source=Lead.Source.ESTIMATOR if estimate else Lead.Source.WEBSITE,

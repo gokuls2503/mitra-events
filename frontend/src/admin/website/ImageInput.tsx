@@ -12,7 +12,8 @@ interface Props {
   hint?: string
 }
 
-const MAX_MB = 5
+// The server shrinks and cleans each photo, then checks it is under 5 MB.
+const MAX_MB = 25
 
 export function ImageInput({ label, currentUrl, value, onChange, required, hint }: Props) {
   const id = useId()
@@ -38,7 +39,7 @@ export function ImageInput({ label, currentUrl, value, onChange, required, hint 
           <input
             id={id}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
             className="sr-only"
             onChange={(e) => onChange(e.target.files?.[0] ?? undefined)}
           />
@@ -47,7 +48,7 @@ export function ImageInput({ label, currentUrl, value, onChange, required, hint 
               <Trash2 className="size-3.5" /> Remove
             </button>
           )}
-          <p className="text-xs text-stone-500">{hint ?? `JPG, PNG or WebP, under ${MAX_MB} MB.`}</p>
+          <p className="text-xs text-stone-500">{hint ?? 'JPG, PNG, WebP or HEIC (iPhone) photo.'}</p>
           {tooBig && <p className="text-xs text-red-600">This image is over {MAX_MB} MB.</p>}
         </div>
       </div>

@@ -1,12 +1,16 @@
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+
+from apps.core.fields import IndianPhoneField
 
 from .models import User
 
 
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False, min_length=8)
+    phone = IndianPhoneField(required=False, allow_blank=True)
 
     class Meta:
         model = User
@@ -24,13 +28,24 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "date_joined", "last_login"]
 
     def validate_email(self, value):
-        return value.lower()
+        value = value.strip().lower()
+        others = User.objects.filter(email__iexact=value)
+        if self.instance is not None:
+            others = others.exclude(pk=self.instance.pk)
+        if others.exists():
+            raise serializers.ValidationError("A user with this email already exists.")
+        return value
 
     def validate(self, attrs):
         if self.instance is None and not attrs.get("password"):
             raise serializers.ValidationError({"password": "Password is required for new users."})
         if attrs.get("password"):
-            validate_password(attrs["password"], user=self.instance)
+            # On create there is no user yet; check against the name and email being saved.
+            subject = self.instance or User(email=attrs.get("email", ""), full_name=attrs.get("full_name", ""))
+            try:
+                validate_password(attrs["password"], user=subject)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"password": list(exc.messages)})
         return attrs
 
     def create(self, validated_data):
@@ -54,6 +69,8 @@ class UserMiniSerializer(serializers.ModelSerializer):
 
 
 class MeSerializer(serializers.ModelSerializer):
+    phone = IndianPhoneField(required=False, allow_blank=True)
+
     class Meta:
         model = User
         fields = ["id", "email", "full_name", "phone", "role"]

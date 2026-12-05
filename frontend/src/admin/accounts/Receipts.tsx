@@ -272,7 +272,7 @@ export function ReceiptForm({
             if (!presetInvoice) setAmounts(autoAllocate(openInvoices, Number(e.target.value) || 0))
           }}
         />
-        <DateField label="Date" required value={date} onChange={setDate} />
+        <DateField label="Date" required value={date} max={todayISO()} onChange={setDate} />
         <SelectField label="Mode" options={RECEIPT_MODES} value={mode} onChange={(e) => { setMode(e.target.value as ReceiptMode); setDepositTo('') }} />
         <SelectField
           label="Received into"

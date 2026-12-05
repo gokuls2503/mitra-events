@@ -1,17 +1,5 @@
 import clsx from 'clsx'
-import {
-  ArrowLeft,
-  CalendarCheck,
-  CalendarClock,
-  CheckCircle2,
-  FileText,
-  MessageCircle,
-  MessageSquare,
-  Pencil,
-  Phone,
-  Sparkles,
-  Users,
-} from 'lucide-react'
+import { ArrowLeft, CalendarCheck, CalendarClock, CheckCircle2, FileText, MessageCircle, MessageSquare, Pencil, Phone, Sparkles, Users } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -20,7 +8,7 @@ import { useAuth } from '@/shared/auth/useAuth'
 import { fmtDateRange, fmtDateTime, fromLocalInput, fromNow, toLocalInput, tomorrowAt } from '@/shared/dates'
 import { formatINR, localDigits, prettyPhone, telLink, waLink } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
-import { SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
 import { DateField } from '@/shared/ui/DateField'
 import { Modal } from '@/shared/ui/Modal'
 import { MultiSelectField } from '@/shared/ui/MultiSelectField'
@@ -31,10 +19,12 @@ import { DeleteButton, FormError, QueryState } from '../kit'
 import { crm, useActivities, useCrmMutation, useFollowUps, useLead, useTeam, type ActivityKind, type FollowUp, type Lead, type LeadStatus } from './api'
 import { ConvertDialog, StatusDialog } from './dialogs'
 import { FollowUpRow } from './FollowUpRow'
-import { MobileNumbers } from './MobileNumbers'
+import { MobileNumbers, PhoneTagBadge } from './MobileNumbers'
+import { fromEntries, toEntries } from './phoneTags'
 import { LeadReferences } from './references/LeadReferences'
-import { EVENT_TYPES, FOLLOW_UP_KINDS, LEAD_STATUSES, OPEN_STATUSES } from './labels'
+import { CLOSED_STATUSES, EVENT_TYPES, FOLLOW_UP_KINDS, LEAD_STATUSES, OPEN_STATUSES } from './labels'
 import { LeadStatusPill } from './StatusPills'
+import { VenueSelect } from './VenueSelect'
 
 export default function LeadDetailPage() {
   const id = Number(useParams().id)
@@ -54,7 +44,7 @@ function LeadDetail({ lead }: { lead: Lead }) {
 
   const canWork = hasRole('OWNER', 'MANAGER', 'STAFF')
   const isManager = hasRole('OWNER', 'MANAGER')
-  // The same people who can make quotations under Accounts & billing.
+  // The same people who can make quotations under Quotations.
   const canQuote = hasRole('OWNER', 'MANAGER', 'ACCOUNTANT')
   const isOpen = OPEN_STATUSES.includes(lead.status)
   const remove = useCrmMutation(crm.deleteLead)
@@ -96,12 +86,15 @@ function LeadDetail({ lead }: { lead: Lead }) {
           </a>
           {canQuote && <QuotationButton lead={lead} />}
           {lead.booking ? (
-            <Link to={`/admin/events/${lead.booking.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-2 text-sm text-white hover:bg-brand-800">
+            <Link
+              to={`/admin/events/${lead.booking.id}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-700 px-3 py-2 text-sm text-white hover:bg-brand-800"
+            >
               <CalendarCheck className="size-4" /> Booking {lead.booking.number}
             </Link>
           ) : (
             isManager &&
-            lead.status !== 'LOST' && (
+            !CLOSED_STATUSES.includes(lead.status) && (
               <Button onClick={() => setConvertOpen(true)}>
                 <CalendarCheck className="size-4" /> Convert to booking
               </Button>
@@ -155,15 +148,13 @@ function LeadDetail({ lead }: { lead: Lead }) {
               <Item label="Guests">{lead.guest_count ?? '—'}</Item>
               <Item label="Budget">{formatINR(lead.budget) || '—'}</Item>
               <Item label="Phone">
-                {/* Every number from Edit enquiry, comma-separated; each one starts a call. */}
-                {[lead.phone, ...lead.extra_phones].map((p, i) => (
-                  <span key={p}>
-                    {i > 0 && ', '}
-                    <a href={telLink(p)} className="whitespace-nowrap text-brand-700 tabular-nums hover:underline">
-                      {prettyPhone(p)}
-                    </a>
-                  </span>
-                ))}
+                {/* Only the main (primary) number; the others are kept under Edit enquiry. */}
+                <span className="inline-flex items-center gap-1.5">
+                  <a href={telLink(lead.phone)} className="whitespace-nowrap text-brand-700 tabular-nums hover:underline">
+                    {prettyPhone(lead.phone)}
+                  </a>
+                  <PhoneTagBadge tag={lead.phone_tags?.[0]} />
+                </span>
               </Item>
               {lead.coordinator_text && <Item label="Event coordinator">{lead.coordinator_text}</Item>}
               {lead.coordinator_phone && (
@@ -274,7 +265,7 @@ function QuotationButton({ lead }: { lead: Lead }) {
         <FileText className="size-4" /> {latest.status === 'INVOICED' ? 'Quotation' : 'Edit quotation'} {latest.number}
       </Link>
     )
-  if (lead.status === 'LOST') return null
+  if (CLOSED_STATUSES.includes(lead.status)) return null
   return (
     <Link to={`/admin/accounts/quotations/new?lead=${lead.id}`} className={className}>
       <FileText className="size-4" /> Quotation
@@ -282,7 +273,7 @@ function QuotationButton({ lead }: { lead: Lead }) {
   )
 }
 
-/** Quotations made for this lead. They live under Accounts & billing; each opens there. */
+/** Quotations made for this lead. They live under Quotations; each opens there. */
 function QuotationsCard({ lead }: { lead: Lead }) {
   const { quotations, isLoading } = useLeadQuotations(lead.id)
   return (
@@ -290,7 +281,7 @@ function QuotationsCard({ lead }: { lead: Lead }) {
       title="Quotations"
       icon={<FileText className="size-4 text-stone-400" />}
       action={
-        lead.status !== 'LOST' && (
+        !CLOSED_STATUSES.includes(lead.status) && (
           <Link to={`/admin/accounts/quotations/new?lead=${lead.id}`} className="text-sm text-brand-700 hover:underline">
             + New
           </Link>
@@ -538,7 +529,7 @@ function Timeline({ lead, canWrite }: { lead: Lead; canWrite: boolean }) {
 
 function EditLeadForm({ lead, onDone }: { lead: Lead; onDone: () => void }) {
   const update = useCrmMutation(crm.updateLead)
-  const [mobiles, setMobiles] = useState(() => [lead.phone, ...lead.extra_phones].map(localDigits))
+  const [mobiles, setMobiles] = useState(() => toEntries([lead.phone, ...lead.extra_phones], lead.phone_tags))
   const { register, handleSubmit, control } = useForm({
     defaultValues: {
       name: lead.name,
@@ -556,7 +547,6 @@ function EditLeadForm({ lead, onDone }: { lead: Lead; onDone: () => void }) {
       message: lead.message,
     },
   })
-  const [first, ...rest] = mobiles
 
   return (
     <form
@@ -566,9 +556,8 @@ function EditLeadForm({ lead, onDone }: { lead: Lead; onDone: () => void }) {
           {
             id: lead.id,
             ...v,
-            phone: `+91${first}`,
-            // Emptied extra boxes are simply dropped.
-            extra_phones: rest.filter(Boolean).map((d) => `+91${d}`),
+            // Emptied extra boxes are dropped, with their tags.
+            ...fromEntries(mobiles),
             event_date: v.event_date || null,
             end_date: v.end_date || null,
             start_time: v.start_time || null,
@@ -601,11 +590,11 @@ function EditLeadForm({ lead, onDone }: { lead: Lead; onDone: () => void }) {
       />
       <TextField label="Event start time" type="time" {...register('start_time')} />
       <TextField label="Decor team arrives by" type="time" {...register('setup_time')} />
-      <TextField label="Venue" {...register('venue')} />
+      <Controller control={control} name="venue" render={({ field }) => <VenueSelect value={field.value ?? ''} onChange={field.onChange} />} />
       <TextField label="Guests" type="number" min={1} {...register('guest_count')} />
       <TextAreaField label="Venue address" rows={2} className="sm:col-span-2" {...register('venue_address')} />
       <TextField label="Event coordinator" placeholder="Type the coordinator's name" {...register('coordinator_text')} />
-      <TextField label="Event coordinator number" type="tel" inputMode="numeric" placeholder="98765 43210" {...register('coordinator_phone')} />
+      <TextField label="Event coordinator number" {...PHONE_INPUT} placeholder="98765 43210" {...register('coordinator_phone')} />
       <TextAreaField label="Notes" rows={3} className="sm:col-span-2" {...register('message')} />
       <div className="space-y-3 sm:col-span-2">
         <FormError error={update.error} />

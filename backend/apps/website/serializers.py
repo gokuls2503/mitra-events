@@ -7,8 +7,8 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.choices import EventType
-from apps.core.fields import RelativeImageField
-from apps.core.validators import normalize_indian_phone
+from apps.core.fields import CleanImageField, IndianPhoneField
+from apps.core.validators import normalize_indian_phone, validate_image_size
 from apps.crm.models import Lead
 
 from .models import (
@@ -25,10 +25,19 @@ from .models import (
 )
 
 
+MAX_LIST_ITEMS = 50
+MAX_LIST_ITEM_LENGTH = 300
+
+
 def _string_list(value):
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise serializers.ValidationError("Must be a list of text items.")
-    return [v.strip() for v in value if v.strip()]
+    items = [v.strip() for v in value if v.strip()]
+    if len(items) > MAX_LIST_ITEMS:
+        raise serializers.ValidationError(f"Keep this to {MAX_LIST_ITEMS} items or fewer.")
+    if any(len(v) > MAX_LIST_ITEM_LENGTH for v in items):
+        raise serializers.ValidationError(f"Each item must be {MAX_LIST_ITEM_LENGTH} characters or fewer.")
+    return items
 
 
 class ImageFieldsMixin:
@@ -36,7 +45,7 @@ class ImageFieldsMixin:
 
     serializer_field_mapping = {
         **serializers.ModelSerializer.serializer_field_mapping,
-        dj_models.ImageField: RelativeImageField,
+        dj_models.ImageField: CleanImageField,
     }
 
 
@@ -234,6 +243,11 @@ BANNER_FIELDS = {
 
 
 class CmsSettingsSerializer(ImageFieldsMixin, serializers.ModelSerializer):
+    phone = IndianPhoneField(required=False, allow_blank=True, pretty=True, landline=True)
+    phone_2 = IndianPhoneField(required=False, allow_blank=True, pretty=True, landline=True)
+    # wa.me links need the number as digits with the country code: 919894606292.
+    whatsapp = IndianPhoneField(required=False, allow_blank=True)
+
     class Meta:
         model = SiteSettings
         exclude = ["id", "created_at"]
@@ -250,6 +264,41 @@ class CmsSettingsSerializer(ImageFieldsMixin, serializers.ModelSerializer):
                 "estimate_hero_image",
             ]
         }
+
+    def validate_whatsapp(self, value):
+        return value.lstrip("+")  # '+919894606292' → '919894606292'
+
+    def to_internal_value(self, data):
+        # The whole <iframe …> snippet from Google Maps is often pasted; keep just its link.
+        raw = data.get("map_embed_url") if hasattr(data, "get") else None
+        if isinstance(raw, str) and "<iframe" in raw.lower():
+            found = re.search(r'src=["\']([^"\']+)["\']', raw)
+            data = data.copy()
+            data["map_embed_url"] = found.group(1) if found else raw
+        return super().to_internal_value(data)
+
+    def validate_map_embed_url(self, value):
+        # The contact page may only frame Google Maps (site security policy), so anything else would show blank.
+        if value and not re.match(r"https://(www\.google\.com/maps|maps\.google\.com/)", value):
+            raise serializers.ValidationError("Paste the Google Maps embed link (Maps → Share → Embed a map).")
+        return value
+
+    def _social(self, value, domain, label):
+        host = (re.match(r"https?://([^/]+)", value or "") or [None, ""])[1].lower()
+        if value and not (host == domain or host.endswith("." + domain)):
+            raise serializers.ValidationError(f"This should be a {label} link ({domain}).")
+        return value
+
+    def validate_instagram_url(self, value):
+        return self._social(value, "instagram.com", "Instagram")
+
+    def validate_facebook_url(self, value):
+        return self._social(value, "facebook.com", "Facebook")
+
+    def validate_youtube_url(self, value):
+        if value and re.match(r"https?://(www\.)?youtu\.be/", value):
+            return value
+        return self._social(value, "youtube.com", "YouTube")
 
     def validate_banner_positions(self, value):
         if not isinstance(value, dict):
@@ -327,6 +376,8 @@ class CmsGalleryCategorySerializer(serializers.ModelSerializer):
 
 
 class CmsGallerySerializer(ImageFieldsMixin, serializers.ModelSerializer):
+    # Checked here, re-saved (and cleaned) once by the watermark step in GalleryImage.save.
+    image = CleanImageField(reencode=False, validators=[validate_image_size])
     category_label = serializers.CharField(source="get_category_display", read_only=True)
     gallery_category_name = serializers.CharField(source="gallery_category.name", read_only=True, default=None)
 

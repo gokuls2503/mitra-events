@@ -5,60 +5,36 @@ import { useState, type ReactNode } from 'react'
 import { formatAmount } from '@/shared/format'
 import { Drawer } from '@/shared/ui/Drawer'
 
-import { useLeadImages, useLeadItems, type LeadImage } from './api'
+import { useLeadImages, useLeadItems, type ItemsPayload, type LeadImage } from './api'
 import { ImagesTab } from './ImagesTab'
 import { ItemsTab } from './ItemsTab'
 import { MediaThumb, mediaCount } from './MediaThumb'
 
-type Tab = 'design' | 'stage' | 'items'
+type Tab = 'design' | 'stage' | 'items' | 'garland'
 
-const TITLES: Record<Tab, string> = {
-  design: 'Design references',
-  stage: 'Stage / venue',
-  items: 'Items & materials',
-}
+const TITLES: Record<Tab, string> = { design: 'Design references', stage: 'Stage / venue', items: 'Items & materials', garland: 'Garland' }
+
+const TAB_LABELS: Record<Tab, string> = { design: 'Design', stage: 'Stage', items: 'Items', garland: 'Garland' }
 
 /**
- * Design, Stage and Items summary cards, plus the drawer they open.
+ * Design, Stage, Items and Garland summary cards, plus the drawer they open.
  * Used on the lead page, and on the event page after the lead is converted.
  */
 export function LeadReferences({ leadId, eyebrow, canWrite }: { leadId: number; eyebrow: string; canWrite: boolean }) {
   const [tab, setTab] = useState<Tab | null>(null)
   const images = useLeadImages(leadId)
   const items = useLeadItems(leadId)
+  const garland = useLeadItems(leadId, 'garland')
   const design = (images.data ?? []).filter((i) => i.section === 'design')
   const stage = (images.data ?? []).filter((i) => i.section === 'stage')
+  const garlandMedia = (images.data ?? []).filter((i) => i.section === 'garland')
 
   return (
     <>
       <ImagesCard title="Design" images={design} loading={images.isLoading} error={!!images.error} onOpen={() => setTab('design')} />
       <ImagesCard title="Stage / venue" images={stage} loading={images.isLoading} error={!!images.error} onOpen={() => setTab('stage')} />
-      <SummaryCard
-        title="Items"
-        count={items.data ? `${items.data.count} item${items.data.count === 1 ? '' : 's'}` : undefined}
-        onOpen={() => setTab('items')}
-      >
-        {items.isLoading && <Skeleton rows />}
-        {items.error && <p className="text-sm text-red-700">Couldn't load items.</p>}
-        {items.data && items.data.count === 0 && <p className="text-sm text-stone-500">No materials yet{canWrite ? ' — tap to add' : ''}.</p>}
-        {items.data && items.data.count > 0 && (
-          <>
-            <ul className="space-y-1 text-sm">
-              {items.data.items.slice(0, 3).map((i) => (
-                <li key={i.id} className="flex justify-between gap-3">
-                  <span className="truncate text-stone-700">{i.name}</span>
-                  <span className="shrink-0 tabular-nums">{formatAmount(i.amount)}</span>
-                </li>
-              ))}
-            </ul>
-            {items.data.count > 3 && <p className="mt-1 text-xs text-stone-500">+{items.data.count - 3} more</p>}
-            <div className="mt-2 flex justify-between border-t border-stone-100 pt-2 text-sm font-semibold">
-              <span>Total</span>
-              <span className="tabular-nums">{formatAmount(items.data.total)}</span>
-            </div>
-          </>
-        )}
-      </SummaryCard>
+      <ItemsCard title="Items" items={items} empty="No materials yet" canWrite={canWrite} onOpen={() => setTab('items')} />
+      <ItemsCard title="Garland" items={garland} empty="No garlands yet" canWrite={canWrite} media={garlandMedia} onOpen={() => setTab('garland')} />
 
       <Drawer
         open={tab !== null}
@@ -67,7 +43,7 @@ export function LeadReferences({ leadId, eyebrow, canWrite }: { leadId: number; 
         title={tab ? TITLES[tab] : ''}
         header={
           <div role="tablist" aria-label="Sections" className="flex gap-1">
-            {(['design', 'stage', 'items'] as const).map((t) => (
+            {(['design', 'stage', 'items', 'garland'] as const).map((t) => (
               <button
                 key={t}
                 role="tab"
@@ -75,7 +51,7 @@ export function LeadReferences({ leadId, eyebrow, canWrite }: { leadId: number; 
                 onClick={() => setTab(t)}
                 className={clsx('h-11 rounded-full px-4 text-sm', tab === t ? 'bg-brand-700 text-white' : 'bg-white text-stone-600 ring-1 ring-stone-200')}
               >
-                {t === 'design' ? 'Design' : t === 'stage' ? 'Stage' : 'Items'}
+                {TAB_LABELS[t]}
               </button>
             ))}
           </div>
@@ -84,8 +60,72 @@ export function LeadReferences({ leadId, eyebrow, canWrite }: { leadId: number; 
         {tab === 'design' && <ImagesTab key="design" leadId={leadId} section="design" canWrite={canWrite} />}
         {tab === 'stage' && <ImagesTab key="stage" leadId={leadId} section="stage" canWrite={canWrite} />}
         {tab === 'items' && <ItemsTab leadId={leadId} canWrite={canWrite} />}
+        {tab === 'garland' && (
+          <div className="space-y-6">
+            <ItemsTab key="garland" leadId={leadId} section="garland" canWrite={canWrite} />
+            <section className="space-y-3 border-t border-stone-200 pt-5">
+              <h3 className="text-sm font-semibold tracking-wide text-stone-800 uppercase">Photos & videos</h3>
+              <ImagesTab key="garland-media" leadId={leadId} section="garland" canWrite={canWrite} />
+            </section>
+          </div>
+        )}
       </Drawer>
     </>
+  )
+}
+
+function ItemsCard({
+  title,
+  items,
+  empty,
+  canWrite,
+  media,
+  onOpen,
+}: {
+  title: string
+  items: { data?: ItemsPayload; isLoading: boolean; error: unknown }
+  empty: string
+  canWrite: boolean
+  media?: LeadImage[]
+  onOpen: () => void
+}) {
+  const { data, isLoading, error } = items
+  const extra = media?.length ? ` · ${mediaCount(media)}` : ''
+  return (
+    <SummaryCard title={title} count={data ? `${data.count} item${data.count === 1 ? '' : 's'}${extra}` : undefined} onOpen={onOpen}>
+      {isLoading && <Skeleton rows />}
+      {!!error && <p className="text-sm text-red-700">Couldn't load items.</p>}
+      {data && data.count === 0 && !media?.length && (
+        <p className="text-sm text-stone-500">
+          {empty}
+          {canWrite ? ' — tap to add' : ''}.
+        </p>
+      )}
+      {data && data.count > 0 && (
+        <>
+          <ul className="space-y-1 text-sm">
+            {data.items.slice(0, 3).map((i) => (
+              <li key={i.id} className="flex justify-between gap-3">
+                <span className="truncate text-stone-700">{i.name}</span>
+                <span className="shrink-0 tabular-nums">{formatAmount(i.amount)}</span>
+              </li>
+            ))}
+          </ul>
+          {data.count > 3 && <p className="mt-1 text-xs text-stone-500">+{data.count - 3} more</p>}
+          <div className="mt-2 flex justify-between border-t border-stone-100 pt-2 text-sm font-semibold">
+            <span>Total</span>
+            <span className="tabular-nums">{formatAmount(data.total)}</span>
+          </div>
+        </>
+      )}
+      {!!media?.length && (
+        <span className={clsx('grid grid-cols-3 gap-2', data && data.count > 0 && 'mt-3')}>
+          {media.slice(0, 3).map((img) => (
+            <MediaThumb key={img.id} item={img} className="aspect-square w-full rounded-lg" />
+          ))}
+        </span>
+      )}
+    </SummaryCard>
   )
 }
 

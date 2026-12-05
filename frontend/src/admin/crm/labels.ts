@@ -10,7 +10,10 @@ export const LEAD_STATUSES: { value: LeadStatus; label: string }[] = [
   { value: 'NEGOTIATION', label: 'Negotiation' },
   { value: 'WON', label: 'Won' },
   { value: 'LOST', label: 'Lost' },
+  { value: 'CANCELLED', label: 'Cancelled' },
 ]
+/** Closed stages: no follow-ups, no new quotations or booking until moved back. */
+export const CLOSED_STATUSES: LeadStatus[] = ['LOST', 'CANCELLED']
 export const OPEN_STATUSES: LeadStatus[] = ['NEW', 'CONTACTED', 'MEETING', 'QUOTATION_SENT', 'NEGOTIATION']
 
 export const LEAD_SOURCES: { value: LeadSource; label: string }[] = [
@@ -52,4 +55,17 @@ export const LEAD_STATUS_ACCENT: Record<LeadStatus, string> = {
   NEGOTIATION: 'border-orange-400',
   WON: 'border-green-500',
   LOST: 'border-stone-400',
+  CANCELLED: 'border-rose-400',
+}
+
+/** Event date badge on a lead, in the same colour as its status column. */
+export const LEAD_STATUS_DATE: Record<LeadStatus, string> = {
+  NEW: 'bg-sky-100 text-sky-800',
+  CONTACTED: 'bg-indigo-100 text-indigo-800',
+  MEETING: 'bg-violet-100 text-violet-800',
+  QUOTATION_SENT: 'bg-amber-100 text-amber-800',
+  NEGOTIATION: 'bg-orange-100 text-orange-800',
+  WON: 'bg-green-100 text-green-800',
+  LOST: 'bg-stone-200 text-stone-700',
+  CANCELLED: 'bg-rose-100 text-rose-800',
 }

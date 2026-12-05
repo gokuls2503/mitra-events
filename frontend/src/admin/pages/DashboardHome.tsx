@@ -109,7 +109,7 @@ export default function DashboardHome() {
               )}
               {hasRole('ACCOUNTANT') && (
                 <p className="rounded-xl border border-dashed border-stone-300 p-6 text-center text-sm text-stone-500">
-                  Invoices, receipts and reports are under <Link to="/admin/accounts" className="text-brand-700 underline">Accounts & billing</Link>.
+                  Quotations are under <Link to="/admin/accounts/quotations" className="text-brand-700 underline">Quotations</Link>.
                 </p>
               )}
             </div>

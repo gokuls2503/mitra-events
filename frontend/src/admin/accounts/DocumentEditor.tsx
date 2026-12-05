@@ -1,22 +1,24 @@
-import { Plus, Trash2 } from 'lucide-react'
+import { Flower2, Plus, Trash2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useState } from 'react'
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 
-import { todayISO } from '@/shared/dates'
+import { addDaysISO, todayISO } from '@/shared/dates'
 import { prettyPhone } from '@/shared/format'
 import { Button } from '@/shared/ui/Button'
-import { SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
+import { PHONE_INPUT, SelectField, TextAreaField, TextField } from '@/shared/ui/Field'
 import { DateField } from '@/shared/ui/DateField'
 import { MultiSelectField } from '@/shared/ui/MultiSelectField'
 
 import { useBookings, type Client } from '../crm/api'
+import { useLeadItems } from '../crm/references/api'
 import { EVENT_TYPES } from '../crm/labels'
 import { FormError } from '../kit'
 import { accounts, useAccountsMutation, useSettings, useTaxRates, type Invoice, type Item, type Quotation } from './api'
 import { previewLine, previewTotals, rupees } from './calc'
+import { garlandLine, isGarlandLine } from './garland'
 import { QuotationImages } from './QuotationImages'
 import { photosOf, syncQuotationImages, type PhotoDraft } from './quotationPhotos'
 import { ClientPicker, Money } from './ui'
@@ -49,12 +51,18 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
   // Quotation photos: edited locally, applied after the quotation itself saves.
   const [savedPhotos] = useState<PhotoDraft[]>(() => photosOf(doc && 'images' in doc ? doc.images : []))
   const [photos, setPhotos] = useState<PhotoDraft[]>(savedPhotos)
+  const [savedGarland] = useState<PhotoDraft[]>(() => photosOf(doc && 'images' in doc ? doc.images : [], 'garland'))
+  const [garlandPhotos, setGarlandPhotos] = useState<PhotoDraft[]>(savedGarland)
   const [photoSync, setPhotoSync] = useState<{ busy: boolean; error: unknown }>({ busy: false, error: null })
   const { data: taxRates } = useTaxRates()
   const [client, setClient] = useState<Pick<Client, 'id' | 'name' | 'phone'> | null>(
     doc ? { id: doc.client, name: doc.client_name, phone: doc.client_phone } : prefill?.client ?? null,
   )
   const lead = doc ? undefined : prefill?.lead
+  // The number shown and printed on this document. It follows the chosen client until typed over;
+  // a typed number is saved on the document only, so the client record stays as it is.
+  const [phoneTyped, setPhoneTyped] = useState<string | null>(doc?.phone ? prettyPhone(doc.phone) : null)
+  const phoneValue = phoneTyped ?? prettyPhone((client ?? lead)?.phone ?? '')
   const { data: bookings } = useBookings({ client: client?.id, page_size: 100, ordering: '-event_date' }) // only meaningful with a client
   const save = useAccountsMutation(
     async (body: Record<string, unknown>): Promise<{ id: number }> =>
@@ -93,9 +101,21 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
   // the first option instead of the pre-filled event.
   const bookingValue = useWatch({ control, name: 'booking' })
   const eventTypes = useWatch({ control, name: 'event_types' })
+  const docDateValue = useWatch({ control, name: 'date' }) // 'Valid until' / due date can't be earlier
   const intra = place === (settings?.state_code ?? '33')
 
   const totals = previewTotals(items, intra)
+
+  // The lead's Garland list total, offered as a quotation line (added, or refreshed when the list changed).
+  const garlandLeadId = kind === 'quotation' ? ((doc && 'lead' in doc ? doc.lead : lead?.id) ?? 0) : 0
+  const { data: garland } = useLeadItems(garlandLeadId, 'garland')
+  const garlandIndex = (items ?? []).findIndex(isGarlandLine)
+  const garlandTotal = garland ? Number(garland.total) : 0
+  const garlandInSync = garlandIndex >= 0 && Number(items[garlandIndex].rate) === garlandTotal
+  const applyGarland = () => {
+    if (garlandIndex >= 0) setValue(`items.${garlandIndex}.rate`, String(garlandTotal), { shouldDirty: true })
+    else append(garlandLine(garlandTotal, settings?.default_sac ?? '998596', String(Number(defaultTax))))
+  }
 
   // Invoices need SAC, quantity and unit for GST; a quotation's lines keep the defaults without showing them.
   const isInvoice = kind === 'invoice'
@@ -109,6 +129,7 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
       ...(lead && { lead: lead.id }),
       booking: v.booking ? Number(v.booking) : null,
       place_of_supply: v.place_of_supply,
+      phone: phoneTyped?.trim() ?? '',
       notes: v.notes,
       items: v.items.map((i) => ({ ...i, discount: i.discount || '0' })),
     }
@@ -127,6 +148,7 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
           setPhotoSync({ busy: true, error: null })
           try {
             await syncQuotationImages(saved.id, savedPhotos, photos)
+            await syncQuotationImages(saved.id, savedGarland, garlandPhotos, 'garland')
           } catch (error) {
             setPhotoSync({ busy: false, error })
             return
@@ -143,6 +165,7 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
   // A quotation has no event box: its event comes from the lead or booking, so it can't stay on another client.
   const pickClient = (next: Pick<Client, 'id' | 'name' | 'phone'> | null) => {
     setClient(next)
+    setPhoneTyped(null) // a different client brings their own number
     if (!isInvoice) setValue('booking', '', { shouldDirty: true })
   }
 
@@ -166,7 +189,13 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
             </p>
           )}
         </div>
-        <TextField label="Client number" readOnly tabIndex={-1} value={prettyPhone((client ?? lead)?.phone ?? '')} className="[&_input]:bg-stone-50" />
+        <TextField
+          label="Client number"
+          {...PHONE_INPUT}
+          value={phoneValue}
+          onChange={(e) => setPhoneTyped(e.target.value)}
+          hint={phoneTyped !== null ? 'For this document only; the client record keeps its own number.' : undefined}
+        />
         {kind === 'quotation' && (
           <div>
             <MultiSelectField label="Event type" placeholder="Not specified" options={EVENT_TYPES} value={eventTypes} onChange={(v) => setValue('event_types', v, { shouldDirty: true })} />
@@ -190,7 +219,14 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
           control={control}
           name="date"
           render={({ field }) => (
-            <DateField label={kind === 'invoice' ? 'Invoice date' : 'Quotation date'} required value={field.value} onChange={field.onChange} onBlur={field.onBlur} />
+            <DateField
+              label={kind === 'invoice' ? 'Invoice date' : 'Quotation date'}
+              required
+              max={kind === 'invoice' ? todayISO() : addDaysISO(todayISO(), 90)} // the server's limits
+              value={field.value}
+              onChange={field.onChange}
+              onBlur={field.onBlur}
+            />
           )}
         />
         <Controller
@@ -199,6 +235,7 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
           render={({ field }) => (
             <DateField
               label={kind === 'invoice' ? 'Due date' : 'Valid until'}
+              min={docDateValue || undefined}
               hint={doc ? undefined : `Leave blank for ${kind === 'invoice' ? settings?.invoice_due_days ?? 7 : settings?.quotation_valid_days ?? 15} days`}
               value={field.value}
               onChange={field.onChange}
@@ -285,9 +322,17 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
             </tbody>
           </table>
         </div>
-        <Button type="button" variant="ghost" className="mt-2 text-brand-700" onClick={() => append(blankItem())}>
-          <Plus className="size-4" /> Add line
-        </Button>
+        <div className="mt-2 flex flex-wrap items-center gap-x-2">
+          <Button type="button" variant="ghost" className="text-brand-700" onClick={() => append(blankItem())}>
+            <Plus className="size-4" /> Add line
+          </Button>
+          {garlandTotal > 0 && !garlandInSync && (
+            <Button type="button" variant="ghost" className="text-brand-700" onClick={applyGarland}>
+              <Flower2 className="size-4" /> {garlandIndex >= 0 ? 'Update garland to' : 'Add garland'} <Money value={garlandTotal} />
+            </Button>
+          )}
+          {garlandInSync && <span className="text-xs text-stone-500">Garland line matches the lead's Garland list.</span>}
+        </div>
 
         <dl className="mt-4 ml-auto w-full max-w-xs space-y-1 text-sm">
           <Row label="Taxable value" value={rupees(totals.taxable)} />
@@ -309,7 +354,17 @@ export function DocumentEditor({ kind, doc, prefill }: { kind: Kind; doc?: Invoi
         </dl>
       </section>
 
-      {kind === 'quotation' && <QuotationImages value={photos} onChange={setPhotos} />}
+      {kind === 'quotation' && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <QuotationImages value={photos} onChange={setPhotos} />
+          <QuotationImages
+            title="Garland images"
+            hint="printed under a Garland heading below the other images on the quotation."
+            value={garlandPhotos}
+            onChange={setGarlandPhotos}
+          />
+        </div>
+      )}
 
       <section className="grid gap-4 rounded-xl border border-stone-200 bg-white p-5 sm:grid-cols-2">
         <TextAreaField label="Notes (printed)" rows={3} {...register('notes')} />

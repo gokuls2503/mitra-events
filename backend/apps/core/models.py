@@ -44,3 +44,12 @@ class NumberSequence(models.Model):
 
     def __str__(self):
         return f"{self.prefix}/{self.financial_year}: {self.last_number}"
+
+
+class LowercaseEmailMixin:
+    """Stores `email` in lower case, so the same address typed differently matches in searches and duplicates."""
+
+    def save(self, *args, **kwargs):
+        if self.email:
+            self.email = self.email.strip().lower()
+        super().save(*args, **kwargs)

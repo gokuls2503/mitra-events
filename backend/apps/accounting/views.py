@@ -39,6 +39,7 @@ from .models import (
     JournalEntry,
     Ledger,
     Quotation,
+    QuotationEntry,
     QuotationImage,
     Receipt,
     ReceiptAllocation,
@@ -200,17 +201,62 @@ class QuotationViewSet(viewsets.ModelViewSet):
     ordering_fields = ["date", "total", "number", "id"]
 
     def get_queryset(self):
-        return Quotation.objects.select_related("client", "booking").prefetch_related("items", "images")
+        return Quotation.objects.select_related("client", "booking").prefetch_related("items", "images", "entries")
+
+    @staticmethod
+    def _rows(data: dict) -> dict:
+        rows = {}
+        if "entries" in data:
+            rows["entries"] = [dict(e) for e in data.pop("entries")]
+        if "items" in data:
+            rows["items"] = data.pop("items")
+        return rows
 
     def perform_create(self, serializer):
         data = dict(serializer.validated_data)
-        items = data.pop("items")
-        serializer.instance = run(services.save_quotation, items=items, user=self.request.user, **data)
+        serializer.instance = run(services.save_quotation, **self._rows(data), user=self.request.user, **data)
 
     def perform_update(self, serializer):
         data = dict(serializer.validated_data)
-        items = data.pop("items", None) or [dict(i) for i in services._items_of(serializer.instance)]
-        serializer.instance = run(services.save_quotation, items=items, user=self.request.user, instance=serializer.instance, **data)
+        serializer.instance = run(services.save_quotation, **self._rows(data), user=self.request.user, instance=serializer.instance, **data)
+
+    def get_serializer(self, *args, **kwargs):
+        # After a save the rows changed; drop the cached prefetch so the response shows the new ones.
+        instance = args[0] if args else kwargs.get("instance")
+        if isinstance(instance, Quotation) and hasattr(instance, "_prefetched_objects_cache"):
+            instance._prefetched_objects_cache.clear()
+        return super().get_serializer(*args, **kwargs)
+
+    @action(detail=True, methods=["post", "delete"], url_path=r"entries/(?P<entry_id>\d+)/image", parser_classes=[MultiPartParser, FormParser])
+    def entry_image(self, request, pk=None, entry_id=None):
+        """Sets (POST, multipart `image`) or removes (DELETE) one of a row's photos; `slot` (1-3,
+        default 1) picks which. Checked and resized like lead references."""
+        quotation = self.get_object()
+        if quotation.status == Quotation.Status.INVOICED:
+            raise ValidationError("This quotation has been invoiced and can't be changed.")
+        entry = get_object_or_404(QuotationEntry, pk=entry_id, quotation=quotation)
+        slot = request.data.get("slot") or request.query_params.get("slot") or "1"
+        if slot not in ("1", "2", "3"):
+            raise ValidationError({"slot": "A row has three photo slots: 1, 2 or 3."})
+        field = QuotationEntry.PHOTO_SLOTS[int(slot) - 1]
+        if request.method == "DELETE":
+            setattr(entry, field, "")
+            entry.save(update_fields=[field])
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        upload = request.FILES.get("image")
+        if upload is None:
+            raise ValidationError({"image": "Choose an image."})
+        others = sum(1 for s in QuotationEntry.PHOTO_SLOTS if s != field and getattr(entry, s))
+        fit = QuotationEntry.photos_that_fit(entry.photo_width)
+        if others >= fit:
+            raise ValidationError({"image": f"Only {fit} photo{'s' if fit > 1 else ''} {'fit' if fit > 1 else 'fits'} in one line at this row's image size."})
+        try:
+            image, _thumb = references.process_upload(upload)
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.message_dict)
+        setattr(entry, field, image)
+        entry.save(update_fields=[field])
+        return Response(s.QuotationEntrySerializer(entry, context=self.get_serializer_context()).data)
 
     def perform_destroy(self, instance):
         if instance.status != Quotation.Status.DRAFT:
@@ -219,10 +265,15 @@ class QuotationViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def images(self, request, pk=None):
-        """Add a photo for the PDF (at most two; checked and resized like lead references)."""
+        """Add a photo for the PDF: kind=main (default) or garland, at most five of each;
+        checked and resized like lead references."""
         quotation = self.get_object()
-        if quotation.images.count() >= QuotationImage.MAX_PER_QUOTATION:
-            raise ValidationError({"image": f"A quotation can have at most {QuotationImage.MAX_PER_QUOTATION} images."})
+        kind = request.data.get("kind") or QuotationImage.Kind.MAIN
+        if kind not in QuotationImage.Kind.values:
+            raise ValidationError({"kind": "Pick main or garland."})
+        if quotation.images.filter(kind=kind).count() >= QuotationImage.MAX_PER_QUOTATION:
+            label = "garland images" if kind == QuotationImage.Kind.GARLAND else "images"
+            raise ValidationError({"image": f"A quotation can have at most {QuotationImage.MAX_PER_QUOTATION} {label}."})
         upload = request.FILES.get("image")
         if upload is None:
             raise ValidationError({"image": "Choose an image."})
@@ -230,7 +281,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
             image, _thumb = references.process_upload(upload)
         except DjangoValidationError as exc:
             raise ValidationError(exc.message_dict)
-        img = QuotationImage.objects.create(quotation=quotation, image=image)
+        img = QuotationImage.objects.create(quotation=quotation, image=image, kind=kind)
         return Response(s.QuotationImageSerializer(img).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["delete"], url_path=r"images/(?P<image_id>\d+)")
@@ -257,7 +308,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"])
     def pdf(self, request, pk=None):
         q = self.get_object()
-        return exports.pdf_response("pdf/document.html", exports.document_context(q, "quotation"), q.number.replace("/", "-"))
+        return exports.pdf_response("pdf/quotation.html", exports.quotation_context(q), q.number.replace("/", "-"))
 
 
 # --- Invoices ------------------------------------------------------------------------------------------
@@ -303,7 +354,7 @@ class InvoiceViewSet(AccountsAccess, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.status != Invoice.Status.DRAFT:
             raise ValidationError("Issued invoices can't be deleted — cancel them instead (the number stays used).")
-        instance.delete()
+        run(services.delete_draft_invoice, instance)
 
     @action(detail=True, methods=["post"])
     def issue(self, request, pk=None):

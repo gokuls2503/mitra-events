@@ -1,3 +1,5 @@
+import datetime
+
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
@@ -5,14 +7,30 @@ from rest_framework import serializers
 from apps.accounts.models import Role, User
 from apps.accounts.serializers import UserMiniSerializer
 from apps.core.choices import EventType
-from apps.core.fields import IndianPhoneField
+from apps.core.fields import GstinField, IndianPhoneField, KeepCurrentField, clean_gstin
 from apps.website.models import Package
 
-from .models import Booking, Client, FollowUp, Lead, LeadActivity
+from .models import Booking, Client, FollowUp, Lead, LeadActivity, Venue
 
 
 # Users who can own leads / coordinate events.
 assignable_users = User.objects.filter(is_active=True, role__in=[Role.OWNER, Role.MANAGER, Role.STAFF])
+
+
+class CoordinatorField(serializers.PrimaryKeyRelatedField):
+    """An active team member — or the one already set, so a coordinator who has since been
+    deactivated doesn't block saving the lead or booking they were on."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("allow_null", True)
+        super().__init__(queryset=assignable_users, **kwargs)
+
+    def get_queryset(self):
+        current = getattr(self.root.instance, "coordinator_id", None) or self.context.get("current_coordinator")
+        if current:
+            return User.objects.filter(Q(pk__in=assignable_users) | Q(pk=current))
+        return assignable_users
 
 
 class ClientSerializer(serializers.ModelSerializer):
@@ -45,9 +63,29 @@ class ClientSerializer(serializers.ModelSerializer):
         return cls, kwargs
 
     def validate_gstin(self, value):
-        value = value.strip().upper()
-        if value and len(value) != 15:
-            raise serializers.ValidationError("GSTIN must be 15 characters.")
+        return clean_gstin(value)
+
+
+class VenueSerializer(serializers.ModelSerializer):
+    # A hall's in-charge may give a mobile or the hall's landline.
+    incharge_phone = IndianPhoneField(required=False, allow_blank=True, landline=True)
+    lead_count = serializers.IntegerField(read_only=True, default=0)
+    won_count = serializers.IntegerField(read_only=True, default=0)
+    lost_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Venue
+        fields = [
+            "id", "name", "incharge_name", "incharge_phone", "place", "notes",
+            "lead_count", "won_count", "lost_count", "created_at",
+        ]
+        read_only_fields = ["created_at"]
+
+    def validate_name(self, value):
+        value = " ".join(value.split())
+        clash = Venue.objects.filter(name__iexact=value).exclude(pk=getattr(self.instance, "pk", None))
+        if clash.exists():
+            raise serializers.ValidationError("A venue with this name already exists.")
         return value
 
 
@@ -78,8 +116,9 @@ def event_types_field(**kwargs):
 
 class LeadSerializer(EventTypesFieldsMixin, serializers.ModelSerializer):
     phone = IndianPhoneField()
-    extra_phones = serializers.ListField(child=IndianPhoneField(), max_length=2, required=False)
-    coordinator = serializers.PrimaryKeyRelatedField(queryset=assignable_users, required=False, allow_null=True)
+    extra_phones = serializers.ListField(child=IndianPhoneField(), max_length=4, required=False)
+    phone_tags = serializers.ListField(child=serializers.ChoiceField(choices=["P", "B", "G", ""], allow_blank=True), max_length=5, required=False)
+    coordinator = CoordinatorField()
     coordinator_phone = IndianPhoneField(required=False, allow_blank=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     source_label = serializers.CharField(source="get_source_display", read_only=True)
@@ -100,6 +139,7 @@ class LeadSerializer(EventTypesFieldsMixin, serializers.ModelSerializer):
             "name",
             "phone",
             "extra_phones",
+            "phone_tags",
             "email",
             "client",
             "client_name",
@@ -156,11 +196,36 @@ class LeadSerializer(EventTypesFieldsMixin, serializers.ModelSerializer):
         extra = attrs.get("extra_phones")
         if extra is not None and len({phone, *extra}) != len(extra) + 1:
             raise serializers.ValidationError({"extra_phones": "Each mobile number should be different."})
+        if "phone_tags" in attrs or extra is not None:
+            # Exactly one tag per number; missing ones are blank, extra ones dropped.
+            count = 1 + len(extra if extra is not None else getattr(self.instance, "extra_phones", []) or [])
+            tags = list(attrs.get("phone_tags", getattr(self.instance, "phone_tags", []) or []))[:count]
+            tags += [""] * (count - len(tags))
+            if tags.count("P") > 1:
+                raise serializers.ValidationError({"phone_tags": "Only one number can be the primary (P)."})
+            if "P" in tags and tags.index("P") > 0:
+                # The primary number becomes the lead's main number: calls, WhatsApp, the list,
+                # duplicate checks and the client made on conversion all use `phone`.
+                numbers = [phone, *(extra if extra is not None else self.instance.extra_phones)]
+                i = tags.index("P")
+                numbers.insert(0, numbers.pop(i))
+                tags.insert(0, tags.pop(i))
+                attrs["phone"], attrs["extra_phones"] = numbers[0], numbers[1:]
+            attrs["phone_tags"] = tags
         start = attrs.get("event_date", getattr(self.instance, "event_date", None))
         end = attrs.get("end_date", getattr(self.instance, "end_date", None))
         if start and end and end < start:
             raise serializers.ValidationError({"end_date": "End date can't be before the event date."})
         check_setup_date(attrs.get("setup_date", getattr(self.instance, "setup_date", None)), start, end)
+        # Staff can't enter (or move a lead to) a date that has passed; the owner and managers can,
+        # to record past events.
+        user = getattr(self.context.get("request"), "user", None)
+        new_date = attrs.get("event_date")
+        if (
+            user is not None and user.role == Role.STAFF and new_date and new_date < timezone.localdate()
+            and new_date != getattr(self.instance, "event_date", None)
+        ):
+            raise serializers.ValidationError({"event_date": "Event date can't be in the past."})
         return attrs
 
     def get_booking(self, lead):
@@ -238,7 +303,7 @@ class FollowUpSerializer(serializers.ModelSerializer):
     lead_name = serializers.CharField(source="lead.name", read_only=True)
     lead_phone = serializers.CharField(source="lead.phone", read_only=True)
     lead_status = serializers.CharField(source="lead.status", read_only=True)
-    assigned_to = serializers.PrimaryKeyRelatedField(queryset=assignable_users, required=False, allow_null=True)
+    assigned_to = KeepCurrentField(assignable_users, "assigned_to", required=False, allow_null=True)
     assigned_to_name = serializers.CharField(source="assigned_to.full_name", read_only=True, default=None)
     completed_by_name = serializers.CharField(source="completed_by.full_name", read_only=True, default=None)
     is_overdue = serializers.SerializerMethodField()
@@ -275,6 +340,13 @@ class FollowUpSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("This lead is closed; reopen it to schedule follow-ups.")
         return lead
 
+    def validate_due_at(self, value):
+        # A few minutes' grace, so "now" picked on a slow phone still counts.
+        unchanged = self.instance is not None and value == self.instance.due_at
+        if not unchanged and value < timezone.now() - datetime.timedelta(minutes=10):
+            raise serializers.ValidationError("A follow-up can't be scheduled in the past.")
+        return value
+
 
 class CompleteFollowUpSerializer(serializers.Serializer):
     outcome = serializers.CharField(required=False, allow_blank=True, max_length=300)
@@ -287,7 +359,7 @@ class BookingSerializer(EventTypesFieldsMixin, serializers.ModelSerializer):
     event_type_label = serializers.CharField(source="event_types_label", read_only=True)
     client_name = serializers.CharField(source="client.name", read_only=True)
     client_phone = serializers.CharField(source="client.phone", read_only=True)
-    coordinator = serializers.PrimaryKeyRelatedField(queryset=assignable_users, required=False, allow_null=True)
+    coordinator = CoordinatorField()
     coordinator_name = serializers.CharField(source="coordinator.full_name", read_only=True, default=None)
     coordinator_phone = IndianPhoneField(required=False, allow_blank=True)
     package = serializers.PrimaryKeyRelatedField(queryset=Package.objects.all(), required=False, allow_null=True)
@@ -344,7 +416,24 @@ class BookingSerializer(EventTypesFieldsMixin, serializers.ModelSerializer):
         check_setup_date(attrs.get("setup_date", getattr(self.instance, "setup_date", None)), start, end)
         if self.instance and "client" in attrs and attrs["client"] != self.instance.client:
             raise serializers.ValidationError({"client": "A booking can't be moved to another client."})
+        if self.instance and attrs.get("status") == Booking.Status.CANCELLED and self.instance.status != Booking.Status.CANCELLED:
+            self.check_no_money_owed(self.instance)
         return attrs
+
+    @staticmethod
+    def check_no_money_owed(booking):
+        """An event can't be cancelled while an issued invoice for it is still unpaid — otherwise the
+        client stays in the books as owing money for an event that isn't happening."""
+        from django.db.models import F
+
+        from apps.accounting.models import Invoice  # accounting builds on crm, not vice versa
+
+        owed = Invoice.objects.filter(booking=booking, status__in=[Invoice.Status.ISSUED, Invoice.Status.PARTIALLY_PAID], amount_paid__lt=F("total"))
+        if owed.exists():
+            numbers = ", ".join(owed.values_list("number", flat=True))
+            raise serializers.ValidationError(
+                {"status": f"Invoice {numbers} for this event is still unpaid. Cancel the invoice (or record the payment) first, then cancel the event."}
+            )
 
     def get_approved_quotation(self, booking):
         """The latest quotation the client accepted (or that became an invoice), made for this
@@ -379,18 +468,18 @@ class ConvertLeadSerializer(EventTypesFieldsMixin, serializers.Serializer):
     setup_date = serializers.DateField(required=False, allow_null=True)
     setup_time = serializers.TimeField(required=False, allow_null=True)
     venue = serializers.CharField(max_length=200)
-    venue_address = serializers.CharField(required=False, allow_blank=True)
-    guest_count = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    venue_address = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    guest_count = serializers.IntegerField(required=False, allow_null=True, min_value=1, max_value=100000)
     agreed_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True, min_value=0)
-    coordinator = serializers.PrimaryKeyRelatedField(queryset=assignable_users, required=False, allow_null=True)
+    coordinator = CoordinatorField()
     coordinator_text = serializers.CharField(required=False, allow_blank=True, max_length=120)
     coordinator_phone = IndianPhoneField(required=False, allow_blank=True)
-    notes = serializers.CharField(required=False, allow_blank=True)
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
 
     client_name = serializers.CharField(required=False, allow_blank=True, max_length=120)
     client_email = serializers.EmailField(required=False, allow_blank=True)
-    client_address = serializers.CharField(required=False, allow_blank=True)
-    client_gstin = serializers.CharField(required=False, allow_blank=True, max_length=15)
+    client_address = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    client_gstin = GstinField()
 
     def validate(self, attrs):
         self.sync_event_types(attrs)

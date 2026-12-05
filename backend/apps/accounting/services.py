@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.accounts.models import Role
 from apps.core.numbering import next_number
 from apps.crm import services as crm
 from apps.crm.models import Client
@@ -26,6 +27,7 @@ from .models import (
     JournalLine,
     Ledger,
     Quotation,
+    QuotationEntry,
     QuotationItem,
     Receipt,
     ReceiptAllocation,
@@ -170,8 +172,58 @@ def _write_items(doc, item_model, fk: str, items: list[dict]):
     doc.save()
 
 
+def _check_end_date(start, end, field: str, label: str, start_label: str):
+    """A quotation's 'valid until' or an invoice's due date can't fall before the document's own date."""
+    if start and end and end < start:
+        raise ValidationError({field: f"{label} can't be before the {start_label} ({start:%d %b %Y})."})
+
+
+def _write_entries(quotation: Quotation, entries: list[dict], user=None):
+    """Rows of the quotation in the order given: kept rows (by id) are updated, new ones added,
+    missing ones removed. The printed quotation has no total; the sum of the rates is kept only
+    so lists and reports can still show what was quoted."""
+    if not entries:
+        raise ValidationError({"entries": "Add at least one row."})
+    existing = {e.id: e for e in quotation.entries.all()}
+    kept = set()
+    for n, row in enumerate(entries):
+        entry = existing.get(row.get("id"))
+        if row.get("id") and entry is None:
+            raise ValidationError({"entries": "A row was removed meanwhile. Reload the quotation and try again."})
+        if entry is None:
+            entry = QuotationEntry(quotation=quotation)
+        entry.order = n
+        entry.description = row.get("description", "")
+        entry.rate = row.get("rate")
+        # Only the owner sets photo sizes; for anyone else a row keeps the size it had.
+        if user is not None and getattr(user, "role", None) == Role.OWNER:
+            entry.photo_width, entry.photo_height = row.get("photo_width"), row.get("photo_height")
+        clear = set(row.get("clear_images") or ())
+        if row.get("clear_image"):
+            clear.add(1)
+        for slot in clear:
+            setattr(entry, QuotationEntry.PHOTO_SLOTS[slot - 1], "")
+        fit = QuotationEntry.photos_that_fit(entry.photo_width)
+        if len(entry.photos) > fit:
+            raise ValidationError(
+                {"entries": f"Row {n + 1}: only {fit} photo{'s' if fit > 1 else ''} {'fit' if fit > 1 else 'fits'} in one line at {entry.photo_width.normalize():f} cm wide. "
+                 f"Remove {len(entry.photos) - fit} or choose a smaller width."}
+            )
+        entry.save()
+        kept.add(entry.id)
+    quotation.entries.exclude(id__in=kept).delete()
+    total = sum((e.rate or Decimal(0) for e in quotation.entries.all()), Decimal(0))
+    for f in ("subtotal", "taxable_total", "total"):
+        setattr(quotation, f, total)
+    for f in ("discount_total", "cgst_total", "sgst_total", "igst_total", "round_off"):
+        setattr(quotation, f, Decimal(0))
+    quotation.save()
+
+
 @transaction.atomic
-def save_quotation(*, items: list[dict], user=None, instance: Quotation | None = None, **data) -> Quotation:
+def save_quotation(*, items: list[dict] | None = None, entries: list[dict] | None = None, user=None, instance: Quotation | None = None, **data) -> Quotation:
+    """`entries` are the quotation's rows (photo + description + optional rate). `items` is the
+    older GST line format, still accepted; leaving both out keeps the rows as they are."""
     profile = CompanyProfile.load()
     lead = data.get("lead")
     if instance is None and lead:
@@ -187,15 +239,24 @@ def save_quotation(*, items: list[dict], user=None, instance: Quotation | None =
         data["date"] = date
         data.setdefault("valid_until", date + datetime.timedelta(days=profile.quotation_valid_days))
         data.setdefault("terms", profile.quotation_terms)
+        if not data.get("venue"):
+            source = data.get("booking") or lead
+            data["venue"] = (source.venue if source else "")[:200]
         instance = Quotation(number=next_number(profile.quotation_prefix, date), created_by=user, **data)
     else:
         if instance.status == Quotation.Status.INVOICED:
             raise ValidationError("This quotation has been invoiced and can't be changed.")
         for k, v in data.items():
             setattr(instance, k, v)
+    _check_end_date(instance.date, instance.valid_until, "valid_until", "Valid until", "quotation date")
     instance.updated_by = user
     instance.save()
-    _write_items(instance, QuotationItem, "quotation", items)
+    if entries is not None:
+        _write_entries(instance, entries, user=user)
+    elif items is not None:
+        _write_items(instance, QuotationItem, "quotation", items)
+    elif created:
+        raise ValidationError({"entries": "Add at least one row."})
     if created and lead:
         crm.quotation_created(lead, instance.number, user=user)
     return instance
@@ -228,6 +289,7 @@ def save_invoice(*, items: list[dict], user=None, instance: Invoice | None = Non
             raise ValidationError("Issued invoices can't be edited. Cancel it and issue a new one.")
         for k, v in data.items():
             setattr(instance, k, v)
+    _check_end_date(instance.invoice_date, instance.due_date, "due_date", "Due date", "invoice date")
     instance.updated_by = user
     instance.save()
     _write_items(instance, InvoiceItem, "invoice", items)
@@ -245,6 +307,8 @@ def _items_of(doc) -> list[dict]:
 def quotation_to_invoice(quotation: Quotation, *, user=None) -> Invoice:
     if quotation.status == Quotation.Status.INVOICED:
         raise ValidationError("This quotation is already invoiced.")
+    if not quotation.items.exists():
+        raise ValidationError("This quotation has no GST lines, so it can't be turned into an invoice.")
     invoice = save_invoice(
         user=user,
         items=_items_of(quotation),
@@ -252,6 +316,7 @@ def quotation_to_invoice(quotation: Quotation, *, user=None) -> Invoice:
         booking=quotation.booking,
         quotation=quotation,
         place_of_supply=quotation.place_of_supply,
+        phone=quotation.phone,
         notes=quotation.notes,
     )
     quotation.status = Quotation.Status.INVOICED
@@ -275,7 +340,7 @@ def issue_invoice(invoice: Invoice, *, user=None) -> Invoice:
     invoice.billing_name = client.name
     invoice.billing_address = client.address
     invoice.billing_gstin = client.gstin
-    invoice.billing_phone = client.phone
+    invoice.billing_phone = invoice.phone or client.phone
     invoice.status = Invoice.Status.ISSUED
     invoice.issued_at = timezone.now()
 
@@ -300,6 +365,22 @@ def issue_invoice(invoice: Invoice, *, user=None) -> Invoice:
     return invoice
 
 
+def _release_quotation(quotation: Quotation | None):
+    """A quotation is 'Invoiced' only while it has a live invoice; otherwise it goes back to Accepted."""
+    if quotation and quotation.status == Quotation.Status.INVOICED and not quotation.invoices.exclude(status=Invoice.Status.CANCELLED).exists():
+        quotation.status = Quotation.Status.ACCEPTED
+        quotation.save(update_fields=["status", "updated_at"])
+
+
+@transaction.atomic
+def delete_draft_invoice(invoice: Invoice):
+    if invoice.status != Invoice.Status.DRAFT:
+        raise ValidationError("Issued invoices can't be deleted — cancel them instead (the number stays used).")
+    quotation = invoice.quotation
+    invoice.delete()
+    _release_quotation(quotation)
+
+
 @transaction.atomic
 def cancel_invoice(invoice: Invoice, *, reason: str, user=None) -> Invoice:
     if invoice.status == Invoice.Status.CANCELLED:
@@ -315,9 +396,7 @@ def cancel_invoice(invoice: Invoice, *, reason: str, user=None) -> Invoice:
     invoice.cancel_reason = reason.strip()
     invoice.updated_by = user
     invoice.save()
-    if invoice.quotation and not invoice.quotation.invoices.exclude(status=Invoice.Status.CANCELLED).exists():
-        invoice.quotation.status = Quotation.Status.ACCEPTED
-        invoice.quotation.save(update_fields=["status", "updated_at"])
+    _release_quotation(invoice.quotation)
     return invoice
 
 
@@ -473,6 +552,12 @@ def create_voucher(*, voucher_type: str, date, narration: str, lines: list[Line]
         raise ValidationError({"voucher_type": "Sales are recorded through invoices."})
     if voucher_type == V.CONTRA and not all(is_cash_or_bank(l[0]) for l in lines):
         raise ValidationError({"lines": "Contra vouchers move money between cash and bank ledgers only."})
+    # Payment = money out of cash/bank (credited); Receipt = money into cash/bank (debited).
+    # Signs are compared net, as post() flips a negative amount to the other side.
+    if voucher_type == V.PAYMENT and not any(is_cash_or_bank(l[0]) and l[1] - l[2] < 0 for l in lines):
+        raise ValidationError({"lines": "A payment voucher needs a cash or bank ledger on the credit side (where the money was paid from)."})
+    if voucher_type == V.RECEIPT and not any(is_cash_or_bank(l[0]) and l[1] - l[2] > 0 for l in lines):
+        raise ValidationError({"lines": "A receipt voucher needs a cash or bank ledger on the debit side (where the money came in)."})
     return post(
         number=next_number(CompanyProfile.load().voucher_prefix, date),
         date=date, voucher_type=voucher_type, narration=narration, lines=lines, user=user, is_manual=True,

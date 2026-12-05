@@ -55,9 +55,7 @@ export function ImagesTab({ leadId, section, canWrite }: { leadId: number; secti
         } else {
           files = { photo: await compressImage(file) }
         }
-        await uploadLeadImage(leadId, files, { section, source: isDesign ? source : 'ours' }, (f) =>
-          setUpload((u) => (u ? { ...u, fraction: f } : u)),
-        )
+        await uploadLeadImage(leadId, files, { section, source: isDesign ? source : 'ours' }, (f) => setUpload((u) => (u ? { ...u, fraction: f } : u)))
       } catch (err) {
         // Compression errors already name the file; server errors get it prefixed.
         state.errors.push(isAxiosError(err) ? `${file.name}: ${apiErrorMessage(err)}` : err instanceof Error ? err.message : file.name)
@@ -96,7 +94,7 @@ export function ImagesTab({ leadId, section, canWrite }: { leadId: number; secti
             {/* No `capture` attribute: phones then offer both the Gallery and the Camera. */}
             {(
               [
-                [inputId, 'image/*'],
+                [inputId, 'image/*,.heic,.heif'],
                 [videoInputId, 'video/*'],
               ] as const
             ).map(([id, accept]) => (
@@ -128,10 +126,7 @@ export function ImagesTab({ leadId, section, canWrite }: { leadId: number; secti
                   role="radio"
                   aria-checked={source === value}
                   onClick={() => setSource(value)}
-                  className={clsx(
-                    'h-11 rounded-full px-4 text-sm',
-                    source === value ? 'bg-brand-700 text-white' : 'bg-white text-stone-600 ring-1 ring-stone-200',
-                  )}
+                  className={clsx('h-11 rounded-full px-4 text-sm', source === value ? 'bg-brand-700 text-white' : 'bg-white text-stone-600 ring-1 ring-stone-200')}
                 >
                   {label}
                 </button>
@@ -207,7 +202,9 @@ export function ImagesTab({ leadId, section, canWrite }: { leadId: number; secti
             ? 'Nothing matches this filter.'
             : isDesign
               ? 'No design references yet. Add your own ideas or the photos and videos the client sent on WhatsApp.'
-              : 'No venue photos or videos yet. Add the empty hall, stage, walls and entrance.'}
+              : section === 'garland'
+                ? 'No garland photos or videos yet.'
+                : 'No venue photos or videos yet. Add the empty hall, stage, walls and entrance.'}
         </div>
       )}
       <ul className="grid grid-cols-2 gap-3">

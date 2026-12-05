@@ -1,6 +1,8 @@
 """CRM business rules. Views and the public enquiry form go through these functions
 so every change leaves a trail in the lead's timeline."""
 
+import datetime
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -32,6 +34,53 @@ def create_lead(*, user=None, **data) -> Lead:
     return lead
 
 
+REPEAT_ENQUIRY_WINDOW = datetime.timedelta(hours=24)
+# Details a repeat enquiry can add to the lead it joins, in the order they're listed on the timeline.
+ENQUIRY_FIELDS = ["name", "email", "event_type", "event_date", "venue", "guest_count", "budget", "service", "package", "message"]
+
+
+@transaction.atomic
+def receive_enquiry(**data) -> tuple[Lead, bool]:
+    """A website enquiry → (lead, created).
+
+    The same phone number sending the form again within a day (a double-tap, or coming back to add
+    something) joins the open lead it already has instead of making a second one: empty details on the
+    lead are filled in, and anything different is noted on its timeline."""
+    since = timezone.now() - REPEAT_ENQUIRY_WINDOW
+    lead = (
+        Lead.objects.select_for_update()
+        .filter(phone=data["phone"], status__in=Lead.OPEN_STATUSES, created_at__gte=since)
+        .order_by("-created_at")
+        .first()
+    )
+    if lead is None:
+        return create_lead(**data), True
+
+    filled, changes = [], []
+    for field in ENQUIRY_FIELDS:
+        new = data.get(field)
+        if new in (None, ""):
+            continue
+        old = getattr(lead, field)
+        if old in (None, ""):
+            setattr(lead, field, new)
+            filled.append(field)
+        elif old != new:
+            model_field = Lead._meta.get_field(field)
+            shown = dict(model_field.choices or []).get(new, new)  # "Wedding", not "WEDDING"
+            if isinstance(new, datetime.date):
+                shown = f"{new:%d %b %Y}"
+            changes.append(f"{model_field.verbose_name.capitalize()}: {shown}")
+    if data.get("estimate") and not lead.estimate:
+        lead.estimate = data["estimate"]
+        filled.append("estimate")
+    if filled:
+        lead.save(update_fields=[*filled, "updated_at"])
+    if changes:
+        record(lead, LeadActivity.Kind.NOTE, "Enquired again on the website:\n" + "\n".join(changes))
+    return lead, False
+
+
 @transaction.atomic
 def change_status(lead: Lead, status: str, *, user=None, lost_reason: str = "", note: str = "") -> Lead:
     if status == lead.status:
@@ -57,8 +106,8 @@ def change_status(lead: Lead, status: str, *, user=None, lost_reason: str = "", 
         text += f"\n{note.strip()}"
     record(lead, LeadActivity.Kind.STATUS, text, user)
 
-    if status == Lead.Status.LOST:
-        # No point chasing a lost lead.
+    if status in (Lead.Status.LOST, Lead.Status.CANCELLED):
+        # No point chasing a lost or cancelled lead.
         lead.follow_ups.filter(completed_at__isnull=True).delete()
     return lead
 
@@ -105,13 +154,14 @@ def convert_to_booking(lead: Lead, *, user=None, client_data: dict | None = None
     lead = Lead.objects.select_for_update().get(pk=lead.pk)
     if Booking.objects.filter(lead=lead).exists():
         raise ValidationError("This lead has already been converted.")
-    if lead.status == Lead.Status.LOST:
-        raise ValidationError("Re-open this lost lead before converting it.")
+    if lead.status in (Lead.Status.LOST, Lead.Status.CANCELLED):
+        raise ValidationError(f"Re-open this {lead.get_status_display().lower()} lead before converting it.")
 
     client = client_for_lead(lead, user=user, client_data=client_data)
     booking = create_booking(client=client, lead=lead, user=user, **booking_data)
-    # A quotation made while this was still a lead carries on as the booking's quotation.
-    lead.quotations.filter(booking__isnull=True).update(booking=booking)
+    # A quotation made while this was still a lead carries on as the booking's quotation —
+    # unless it was billed to someone else, since a booking only holds its own client's documents.
+    lead.quotations.filter(booking__isnull=True, client=client).update(booking=booking)
 
     lead.client = client
     lead.status = Lead.Status.WON

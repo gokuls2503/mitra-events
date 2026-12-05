@@ -26,7 +26,7 @@ class SiteSettings(TimeStampedModel):
     phone_2 = models.CharField(max_length=20, blank=True, help_text="Optional second number")
     whatsapp = models.CharField(max_length=20, blank=True, help_text="Digits with country code, e.g. 919876543210")
     email = models.EmailField(blank=True)
-    address = models.TextField(blank=True)
+    address = models.TextField(max_length=500, blank=True)
     city = models.CharField(max_length=60, default="Coimbatore")
     map_embed_url = models.URLField(max_length=500, blank=True)
     business_hours = models.CharField(max_length=120, blank=True)
@@ -41,7 +41,7 @@ class SiteSettings(TimeStampedModel):
         max_length=160, blank=True, help_text="Home page summary shown in Google results. Blank uses a built-in one."
     )
     about_title = models.CharField(max_length=120, blank=True)
-    about_body = models.TextField(blank=True)
+    about_body = models.TextField(max_length=10000, blank=True)
     about_image = models.ImageField(upload_to="site/", blank=True, validators=[validate_image_size])
 
     # Banner photo at the top of each inner page; empty = the page's own built-in photo.
@@ -93,14 +93,14 @@ class Service(SlugModel, SeoFields, TimeStampedModel):
     name = models.CharField(max_length=120)
     category = models.CharField(max_length=20, choices=EventType.choices)
     short_description = models.CharField(max_length=200)
-    description = models.TextField(blank=True)
+    description = models.TextField(max_length=5000, blank=True)
     highlights = models.JSONField(default=list, blank=True, help_text="List of short bullet points")
     keywords = models.JSONField(default=list, blank=True, help_text="Short tags shown as chips beside the photos")
     details = models.JSONField(default=list, blank=True, help_text='"Label: value" lines, e.g. "Service area: Coimbatore"')
     policies = models.JSONField(default=list, blank=True, help_text="Booking policies, one per item")
     payment_terms = models.JSONField(default=list, blank=True, help_text="Payment policies, one per item")
     cover_image = models.ImageField(upload_to="services/", blank=True, validators=[validate_image_size])
-    starting_price = models.DecimalField(max_digits=10, decimal_places=0, null=True, blank=True)
+    starting_price = models.DecimalField(max_digits=10, decimal_places=0, null=True, blank=True, validators=[MinValueValidator(0)])
     is_featured = models.BooleanField(default=False)
     is_published = models.BooleanField(default=True)
     order = models.PositiveIntegerField(default=0)
@@ -131,7 +131,7 @@ class Package(SlugModel, TimeStampedModel):
     name = models.CharField(max_length=120)
     tagline = models.CharField(max_length=160, blank=True)
     event_type = models.CharField(max_length=20, choices=EventType.choices, blank=True)
-    price = models.DecimalField(max_digits=10, decimal_places=0)
+    price = models.DecimalField(max_digits=10, decimal_places=0, validators=[MinValueValidator(0)])
     price_note = models.CharField(max_length=80, blank=True, help_text='e.g. "starting from", "per event"')
     inclusions = models.JSONField(default=list, blank=True)
     is_popular = models.BooleanField(default=False)
@@ -199,7 +199,7 @@ class Testimonial(TimeStampedModel):
     client_name = models.CharField(max_length=120)
     event_type = models.CharField(max_length=20, choices=EventType.choices, blank=True)
     event_location = models.CharField(max_length=120, blank=True)
-    quote = models.TextField()
+    quote = models.TextField(max_length=1000)
     rating = models.PositiveSmallIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(5)])
     photo = models.ImageField(upload_to="testimonials/", blank=True, validators=[validate_image_size])
     is_featured = models.BooleanField(default=False)
@@ -217,7 +217,7 @@ class Faq(TimeStampedModel):
     """A question and answer for the About page's FAQ accordion."""
 
     question = models.CharField(max_length=200)
-    answer = models.TextField()
+    answer = models.TextField(max_length=2000)
     is_published = models.BooleanField(default=True)
     order = models.PositiveIntegerField(default=0)
 
@@ -236,8 +236,8 @@ class Faq(TimeStampedModel):
 class EstimatorEventType(models.Model):
     event_type = models.CharField(max_length=20, choices=EventType.choices, unique=True)
     description = models.CharField(max_length=160, blank=True)
-    base_price = models.DecimalField(max_digits=10, decimal_places=0, default=0)
-    rate_per_sqft = models.DecimalField(max_digits=8, decimal_places=0, default=25)
+    base_price = models.DecimalField(max_digits=10, decimal_places=0, default=0, validators=[MinValueValidator(0)])
+    rate_per_sqft = models.DecimalField(max_digits=8, decimal_places=0, default=25, validators=[MinValueValidator(0)])
     min_sqft = models.PositiveIntegerField(default=50)
     max_sqft = models.PositiveIntegerField(default=2000)
     is_active = models.BooleanField(default=True)
@@ -258,7 +258,7 @@ class EstimatorAddon(models.Model):
     name = models.CharField(max_length=80)
     description = models.CharField(max_length=160, blank=True)
     pricing = models.CharField(max_length=10, choices=Pricing.choices, default=Pricing.FLAT)
-    price = models.DecimalField(max_digits=10, decimal_places=0)
+    price = models.DecimalField(max_digits=10, decimal_places=0, validators=[MinValueValidator(0)])
     is_active = models.BooleanField(default=True)
     order = models.PositiveIntegerField(default=0)
 

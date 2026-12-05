@@ -85,7 +85,7 @@ class LeadItemSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = LeadItem
-        fields = ["id", "lead", "catalog_item", "name", "unit", "qty", "rate", "amount", "is_custom"]
+        fields = ["id", "lead", "section", "catalog_item", "name", "unit", "qty", "rate", "amount", "is_custom"]
         read_only_fields = ["lead"]
         extra_kwargs = {"name": {"required": False}}
 
@@ -114,6 +114,7 @@ class LeadItemSerializer(serializers.ModelSerializer):
 
     def validate_update(self, attrs):
         attrs.pop("catalog_item", None)  # linking happens through save-to-materials
+        attrs.pop("section", None)  # an item stays in the list it was added to
         if "name" in attrs:
             attrs["name"] = normalise_name(attrs["name"])
         unit = attrs.get("unit")
@@ -133,8 +134,8 @@ class SaveToMaterialsSerializer(serializers.Serializer):
     default_rate = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"), required=False, allow_null=True)
 
 
-def items_payload(lead) -> dict:
-    items = list(lead.items.select_related("catalog_item"))
+def items_payload(lead, section: str = LeadItem.Section.ITEMS) -> dict:
+    items = list(lead.items.filter(section=section).select_related("catalog_item"))
     data = LeadItemSerializer(items, many=True).data
     return {"items": data, "count": len(items), "total": sum((i.amount for i in items), ZERO)}
 
@@ -177,12 +178,15 @@ class LeadImagesView(LeadReferenceAccess, APIView):
 
 
 class LeadItemsView(LeadReferenceAccess, APIView):
-    """GET /crm/leads/{id}/items/ → {items, count, total}  ·  POST one item"""
+    """GET /crm/leads/{id}/items/?section=items|garland → {items, count, total}  ·  POST one item (with its section)"""
 
     parser_classes = [JSONParser]
 
     def get(self, request, lead_id):
-        return Response(items_payload(self.get_lead(lead_id)))
+        section = request.query_params.get("section") or LeadItem.Section.ITEMS
+        if section not in LeadItem.Section.values:
+            raise ValidationError({"section": "Pick items or garland."})
+        return Response(items_payload(self.get_lead(lead_id), section))
 
     def post(self, request, lead_id):
         lead = self.get_lead(lead_id)
@@ -203,7 +207,7 @@ class LeadImageViewSet(LeadReferenceAccess, mixins.UpdateModelMixin, mixins.Dest
 
     def perform_update(self, serializer):
         section = serializer.validated_data.get("section", serializer.instance.section)
-        if section == LeadImage.Section.STAGE:
+        if section != LeadImage.Section.DESIGN:
             serializer.validated_data["source"] = LeadImage.Source.OURS  # source only applies to Design
         serializer.save()
 

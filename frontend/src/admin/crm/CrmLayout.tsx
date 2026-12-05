@@ -12,6 +12,7 @@ export default function CrmLayout() {
     { to: 'leads', label: 'Leads', badge: pipeline?.new_count },
     { to: 'follow-ups', label: user?.role === 'STAFF' ? 'My follow-ups' : 'Follow-ups' },
     { to: 'clients', label: 'Clients' },
+    { to: 'venues', label: 'Venues' },
   ]
   return (
     <div>

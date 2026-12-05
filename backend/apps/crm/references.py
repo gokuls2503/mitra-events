@@ -23,7 +23,7 @@ MAX_UPLOAD_MB = 5
 MAX_SIDE = 1600
 THUMB_SIDE = 480
 MAX_IMAGES_PER_SECTION = 60
-ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
+ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP", "HEIF"}  # HEIF = iPhone .heic (see apps.core.images)
 MAX_VIDEO_MB = 100
 MAX_VIDEOS_PER_SECTION = 15
 
@@ -63,7 +63,7 @@ def process_upload(upload) -> tuple[ContentFile, ContentFile]:
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError):
         raise ValidationError({"image": "That file isn't a valid image."})
     if fmt not in ALLOWED_FORMATS:
-        raise ValidationError({"image": "Upload a JPEG, PNG or WebP image."})
+        raise ValidationError({"image": "Upload a JPEG, PNG, WebP or HEIC image."})
 
     img = ImageOps.exif_transpose(img)  # phone photos store rotation in EXIF
     if img.mode in ("RGBA", "LA", "P"):

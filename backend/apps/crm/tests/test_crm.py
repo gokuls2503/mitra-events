@@ -118,14 +118,14 @@ class TestConversion:
         l = lead(email="k@example.com")
         res = api(team["manager"]).post(
             f"/api/v1/crm/leads/{l.pk}/convert/",
-            booking_payload(agreed_amount="150000", client_gstin="33abcde1234f1z5"),
+            booking_payload(agreed_amount="150000", client_gstin="33abcde1234f1z7"),
             format="json",
         )
         assert res.status_code == 201, res.data
         assert res.data["number"].startswith(f"BK/{financial_year()}/")
         l.refresh_from_db()
         assert l.status == Lead.Status.WON and l.client.phone == "+919876543210"
-        assert l.client.gstin == "33ABCDE1234F1Z5" and l.client.email == "k@example.com"
+        assert l.client.gstin == "33ABCDE1234F1Z7" and l.client.email == "k@example.com"
         assert l.activities.filter(kind=LeadActivity.Kind.CONVERTED).exists()
 
     def test_convert_reuses_existing_client(self, team):
@@ -382,8 +382,10 @@ class TestEnquiryDetails:
         assert self.edit(team, lead(), coordinator_phone="12345").status_code == 400
         assert self.edit(team, lead(), coordinator_phone="").status_code == 200
 
-    def test_at_most_two_extra_numbers(self, team):
-        res = self.edit(team, lead(), extra_phones=["9445742696", "9894606292", "9000000003"])
+    def test_at_most_four_extra_numbers(self, team):
+        four = ["9445742696", "9894606292", "9000000003", "9000000004"]
+        assert self.edit(team, lead(), extra_phones=four).status_code == 200
+        res = self.edit(team, lead(), extra_phones=[*four, "9000000005"])
         assert res.status_code == 400 and "extra_phones" in res.data
 
     @pytest.mark.parametrize("extra", [["12345"], ["9876543210"], ["9445742696", "9445742696"]])
@@ -590,3 +592,173 @@ class TestNewLeadStage:
         res = api(team["staff"]).post(self.URL, self.payload(status="WON"), format="json")
         assert res.status_code == 403
         assert not Lead.objects.exists()
+
+
+@pytest.mark.django_db
+def test_leads_by_date_soonest_first_then_undated_by_name(team):
+    lead(name="Zara")
+    lead(name="Later", event_date=NEXT_MONTH + datetime.timedelta(days=5))
+    lead(name="Arun")
+    lead(name="Sooner", event_date=NEXT_MONTH)
+    res = api(team["manager"]).get("/api/v1/crm/leads/", {"ordering": "date"})
+    assert [x["name"] for x in res.data["results"]] == ["Sooner", "Later", "Arun", "Zara"]
+
+
+class TestGstinFormat:
+    """Every GSTIN field accepts only a real GSTIN: layout, state code and check character."""
+
+    GOOD = "27AAPFU0939F1ZV"  # a real, published GSTIN
+    BAD = {
+        "33@@@@@@@@@@@@@": "isn't a valid GSTIN",  # 15 characters, but junk
+        "33ABC4567845675": "isn't a valid GSTIN",  # wrong layout
+        "99AAPFU0939F1ZV": "isn't a GST state code",
+        "27AAPFU0939F1ZW": "has a typo",  # one character off: the check character catches it
+        "ABC": "exactly 15 characters",
+    }
+
+    def test_validator(self):
+        from django.core.exceptions import ValidationError
+
+        from apps.core.validators import normalize_gstin
+
+        assert normalize_gstin(" 27aapfu0939f1zv ") == self.GOOD
+        assert normalize_gstin("") == ""
+        for value, reason in self.BAD.items():
+            with pytest.raises(ValidationError, match=reason):
+                normalize_gstin(value)
+
+    def test_every_gstin_field_checks_the_format(self, team):
+        from apps.accounting.models import AccountGroup
+        from apps.operations.models import Vendor
+
+        c = api(team["owner"])
+        client = Client.objects.create(name="Biz", phone="+919000000077")
+        vendor = Vendor.objects.create(name="V", category="OTHER", phone="+919000000078")
+        group = AccountGroup.objects.get(name="Indirect Expenses")
+        endpoints = [
+            ("patch", f"/api/v1/crm/clients/{client.pk}/", {}),
+            ("patch", f"/api/v1/ops/vendors/{vendor.pk}/", {}),
+            ("post", "/api/v1/accounts/ledgers/", {"name": "GSTIN test ledger", "group": group.pk}),
+        ]
+        for method, url, extra in endpoints:
+            for bad in self.BAD:
+                res = getattr(c, method)(url, {**extra, "gstin": bad}, format="json")
+                assert res.status_code == 400 and "gstin" in res.data, (url, bad)
+            res = getattr(c, method)(url, {**extra, "gstin": self.GOOD.lower()}, format="json")
+            assert res.status_code in (200, 201) and res.data["gstin"] == self.GOOD, (url, res.data)
+
+        # Confirm booking: the client's GSTIN typed in the dialog.
+        l = lead(phone="+919000000079")
+        body = {"title": "Launch", "event_types": ["CORPORATE"], "event_date": str(NEXT_MONTH), "venue": "Hall"}
+        res = c.post(f"/api/v1/crm/leads/{l.pk}/convert/", {**body, "client_gstin": "ABC"}, format="json")
+        assert res.status_code == 400 and "client_gstin" in res.data
+        res = c.post(f"/api/v1/crm/leads/{l.pk}/convert/", {**body, "client_gstin": self.GOOD}, format="json")
+        assert res.status_code == 201, res.data
+        l.refresh_from_db()
+        assert l.client.gstin == self.GOOD
+
+    def test_company_gstin_must_match_its_state(self, team):
+        c = api(team["owner"])
+        assert c.patch("/api/v1/accounts/settings/", {"gstin": "33@@@@@@@@@@@@@"}, format="json").status_code == 400
+        res = c.patch("/api/v1/accounts/settings/", {"gstin": self.GOOD, "state_code": "33"}, format="json")
+        assert res.status_code == 400 and "starts with 33" in str(res.data["gstin"])  # a Maharashtra GSTIN in Tamil Nadu
+        res = c.patch("/api/v1/accounts/settings/", {"gstin": "33AULPG4138N1ZE", "state_code": "33"}, format="json")
+        assert res.status_code == 200 and res.data["gstin"] == "33AULPG4138N1ZE"
+
+
+@pytest.mark.django_db
+class TestCancelledColumn:
+    def _lead(self):
+        from apps.crm.models import FollowUp, Lead
+
+        lead = Lead.objects.create(name="Cancel me", phone="+919811100001", status=Lead.Status.NEGOTIATION)
+        FollowUp.objects.create(lead=lead, due_at=timezone.now() + datetime.timedelta(days=1))
+        return lead
+
+    def test_drag_into_and_out_of_cancelled(self, db):
+        from apps.accounts.models import Role, User
+        from apps.crm.models import Lead
+        from rest_framework.test import APIClient
+
+        owner = User.objects.create_user(email="o@t.local", password="x-Pass-12345", full_name="O", role=Role.OWNER)
+        c = APIClient()
+        c.force_authenticate(owner)
+        lead = self._lead()
+        res = c.post(f"/api/v1/crm/leads/{lead.pk}/status/", {"status": "CANCELLED"}, format="json")
+        assert res.status_code == 200, res.data
+        lead.refresh_from_db()
+        assert lead.status == Lead.Status.CANCELLED and not lead.follow_ups.filter(completed_at__isnull=True).exists()
+        board = c.get("/api/v1/crm/leads/", {"board": "true"}).data["results"]
+        assert any(l["id"] == lead.pk and l["status"] == "CANCELLED" for l in board)
+        pipe = c.get("/api/v1/crm/leads/pipeline/").data["statuses"]
+        assert {"status": "CANCELLED", "label": "Cancelled"}.items() <= next(s for s in pipe if s["status"] == "CANCELLED").items()
+        # Can't be converted while cancelled, but can be moved back to any stage.
+        res = c.post(f"/api/v1/crm/leads/{lead.pk}/convert/", {"title": "W", "event_types": ["WEDDING"], "event_date": str(datetime.date.today()), "venue": "Hall"}, format="json")
+        assert res.status_code == 400 and "cancelled" in str(res.data).lower()
+        for back in ("CONTACTED", "LOST", "CANCELLED", "NEW"):
+            body = {"status": back, "lost_reason": "Budget"} if back == "LOST" else {"status": back}
+            assert c.post(f"/api/v1/crm/leads/{lead.pk}/status/", body, format="json").status_code == 200, back
+
+
+@pytest.mark.django_db
+class TestFiveTaggedNumbers:
+    def _client(self):
+        owner = User.objects.create_user(email="tags@t.local", password="x-Pass-12345", full_name="O", role=Role.OWNER)
+        c = APIClient()
+        c.force_authenticate(owner)
+        return c
+
+    def test_five_numbers_with_tags(self):
+        c = self._client()
+        body = {
+            "name": "Priya", "phone": "+919811100011", "event_types": ["WEDDING"],
+            "extra_phones": ["+919811100012", "+919811100013", "+919811100014", "+919811100015"],
+            "phone_tags": ["P", "B", "G", "", "B"],
+        }
+        res = c.post("/api/v1/crm/leads/", body, format="json")
+        assert res.status_code == 201, res.data
+        assert res.data["phone_tags"] == ["P", "B", "G", "", "B"]
+        assert len(res.data["extra_phones"]) == 4
+
+    def test_sixth_number_and_bad_tag_rejected(self):
+        c = self._client()
+        base = {"name": "X", "phone": "+919811100021", "event_types": ["WEDDING"]}
+        res = c.post("/api/v1/crm/leads/", {**base, "extra_phones": [f"+91981110002{n}" for n in range(2, 7)]}, format="json")
+        assert res.status_code == 400 and "extra_phones" in res.data
+        res = c.post("/api/v1/crm/leads/", {**base, "phone_tags": ["X"]}, format="json")
+        assert res.status_code == 400 and "phone_tags" in res.data
+
+    def test_tags_follow_the_numbers(self):
+        c = self._client()
+        res = c.post("/api/v1/crm/leads/", {"name": "Y", "phone": "+919811100031", "event_types": ["WEDDING"],
+                                            "extra_phones": ["+919811100032"], "phone_tags": ["B"]}, format="json")
+        assert res.data["phone_tags"] == ["B", ""]  # one tag per number, blanks filled
+        res = c.patch(f"/api/v1/crm/leads/{res.data['id']}/", {"extra_phones": []}, format="json")
+        assert res.data["phone_tags"] == ["B"]  # a removed number takes its tag with it
+
+
+@pytest.mark.django_db
+class TestPrimaryNumber:
+    def _client(self):
+        owner = User.objects.create_user(email="prim@t.local", password="x-Pass-12345", full_name="O", role=Role.OWNER)
+        c = APIClient()
+        c.force_authenticate(owner)
+        return c
+
+    def test_primary_becomes_the_main_number(self):
+        c = self._client()
+        res = c.post("/api/v1/crm/leads/", {"name": "Priya", "phone": "+919811100041", "event_types": ["WEDDING"],
+                                            "extra_phones": ["+919811100042", "+919811100043"], "phone_tags": ["B", "G", "P"]}, format="json")
+        assert res.status_code == 201, res.data
+        assert res.data["phone"] == "+919811100043"
+        assert res.data["extra_phones"] == ["+919811100041", "+919811100042"]
+        assert res.data["phone_tags"] == ["P", "B", "G"]
+        # Moving the P on edit moves the main number too.
+        res = c.patch(f"/api/v1/crm/leads/{res.data['id']}/", {"phone_tags": ["", "P", "G"]}, format="json")
+        assert res.status_code == 200, res.data
+        assert (res.data["phone"], res.data["phone_tags"]) == ("+919811100041", ["P", "", "G"])
+
+    def test_only_one_primary(self):
+        res = self._client().post("/api/v1/crm/leads/", {"name": "X", "phone": "+919811100051", "event_types": ["WEDDING"],
+                                                          "extra_phones": ["+919811100052"], "phone_tags": ["P", "P"]}, format="json")
+        assert res.status_code == 400 and "primary" in str(res.data["phone_tags"]).lower()

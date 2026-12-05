@@ -38,7 +38,7 @@ export const NAV: NavItem[] = [
   { label: 'Gallery', to: '/admin/gallery', icon: Images, roles: ['OWNER', 'MANAGER'] },
   { label: 'Events & bookings', to: '/admin/events', icon: CalendarDays, roles: ALL },
   { label: 'Tasks & vendors', to: '/admin/operations', icon: ClipboardList, roles: ALL },
-  { label: 'Accounts & billing', to: '/admin/accounts', icon: Receipt, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
+  { label: 'Quotations', to: '/admin/accounts/quotations', icon: Receipt, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
   { label: 'Business analytics', to: '/admin/analytics', icon: BarChart3, roles: ['OWNER', 'MANAGER', 'ACCOUNTANT'] },
   { label: 'Users', to: '/admin/users', icon: UserCog, roles: ['OWNER'] },
   { label: 'My profile', to: '/admin/profile', icon: Users, roles: ALL },
