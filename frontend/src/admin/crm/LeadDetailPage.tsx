@@ -14,7 +14,7 @@ import { Modal } from '@/shared/ui/Modal'
 import { MultiSelectField } from '@/shared/ui/MultiSelectField'
 
 import { useQuotations, type Quotation } from '../accounts/api'
-import { DocStatus, Money } from '../accounts/ui'
+import { DocStatus } from '../accounts/ui'
 import { DeleteButton, FormError, QueryState } from '../kit'
 import { crm, useActivities, useCrmMutation, useFollowUps, useLead, useTeam, type ActivityKind, type FollowUp, type Lead, type LeadStatus } from './api'
 import { ConvertDialog, StatusDialog } from './dialogs'
@@ -301,7 +301,7 @@ function QuotationsCard({ lead }: { lead: Lead }) {
                   <span className="block truncate text-sm font-medium text-brand-800">{q.number}</span>
                   <DocStatus kind="quotation" status={q.status} label={q.status_label} />
                 </span>
-                <Money value={q.total} className="text-sm" />
+                {/* Quotations print no total, so none is shown here either. */}
               </Link>
             </li>
           ))}

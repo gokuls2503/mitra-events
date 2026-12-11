@@ -247,6 +247,44 @@ def photo_style(entry, count: int) -> str:
     return f"width: {width:.2f}cm; height: {height:.2f}cm;"
 
 
+def invoice_context(inv) -> dict:
+    """An invoice made from a quotation's rows (pdf/invoice.html): the quotation's layout, the
+    rows billed with their photos and rates, then discount, GST and the total amount."""
+    company = CompanyProfile.load()
+    q = inv.quotation
+    booking = inv.booking or (q.booking if q else None)
+    lead = (q.lead if q else None) or (booking.lead if booking and booking.lead_id else None)
+    if booking is None and lead is not None:
+        booking = getattr(lead, "booking", None)
+    source = booking or lead
+    rows = []
+    for i in inv.items.all():
+        photos = [Path(f.path).as_uri() for f in i.photos if Path(f.path).exists()]
+        rows.append({"photos": photos, "description": i.description, "rate": i.rate, "photo_style": photo_style(i, len(photos))})
+    tax_rate = next((i.tax_rate for i in inv.items.all()), Decimal(0))
+    issued = inv.status != inv.Status.DRAFT
+    name = inv.billing_name if inv.billing_name else inv.client.name
+    phone = (inv.billing_phone if inv.billing_name else inv.phone) or inv.client.phone
+    return {
+        "doc": inv,
+        "rows": rows,
+        "from_phones": " | ".join(local_phone(p) for p in (company.phone, company.alt_phone) if p),
+        "party_name": name,
+        "party_phone": local_phone(phone),
+        "party_gstin": inv.billing_gstin if inv.billing_name else inv.client.gstin,
+        "party_address": inv.billing_address if inv.billing_name else inv.client.address,
+        "venue": (q.venue if q else "") or (source.venue if source else ""),
+        "event_type": (q.event_types_label if q else "") or (source.event_types_label if source else ""),
+        "event_dates": event_dates(source.event_date, source.end_date) if source else "",
+        "intra_state": inv.igst_total == 0,
+        "tax_rate": tax_rate,
+        "half_rate": tax_rate / 2,
+        "amount_words": calc.amount_in_words(inv.total),
+        "issued": issued,
+        "balance": inv.total - inv.amount_paid,
+    }
+
+
 def quotation_context(q) -> dict:
     """The quotation layout (pdf/quotation.html): From the company, To the client, venue and
     event in the middle, then the rows. Quotations still in the older line format print those lines."""

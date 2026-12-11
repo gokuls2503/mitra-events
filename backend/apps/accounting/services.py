@@ -3,8 +3,10 @@ which refuses unbalanced entries — so the trial balance always agrees."""
 
 import datetime
 from decimal import Decimal
+from pathlib import Path
 
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -296,6 +298,117 @@ def save_invoice(*, items: list[dict], user=None, instance: Invoice | None = Non
     return instance
 
 
+def _default_tax_rate(profile: CompanyProfile) -> Decimal:
+    return profile.default_tax_rate.rate if profile.default_tax_rate_id else Decimal("18")
+
+
+def _spread_discount(discount: Decimal, rates: list[Decimal]) -> list[Decimal]:
+    """One discount for the whole invoice, shared across the lines in proportion to their
+    amounts (GST is charged on each line after its share), the last line taking the paise left."""
+    subtotal = sum(rates, Decimal(0))
+    if discount > subtotal:
+        raise ValidationError({"discount": "The discount can't be more than the total of the rows."})
+    if not discount:
+        return [Decimal(0)] * len(rates)
+    shares = [calc.q(discount * r / subtotal) for r in rates[:-1]]
+    shares.append(discount - sum(shares, Decimal(0)))
+    if shares[-1] > rates[-1]:  # rounding pushed the last share over its line: move the excess back
+        extra = shares[-1] - rates[-1]
+        shares[-1] = rates[-1]
+        for i in range(len(shares) - 1):
+            take = min(extra, rates[i] - shares[i])
+            shares[i] += take
+            extra -= take
+    return shares
+
+
+def _copy_photo(field) -> ContentFile:
+    field.open("rb")
+    try:
+        return ContentFile(field.read(), name=Path(field.name).name)
+    finally:
+        field.close()
+
+
+@transaction.atomic
+def save_invoice_from_quotation(
+    quotation: Quotation, *, rows: list[dict], discount: Decimal = Decimal(0), user=None, instance: Invoice | None = None, **data
+) -> Invoice:
+    """A draft invoice made from the rows picked on a quotation: each row (its photos, description
+    and the rate billed) becomes a line with GST, then one discount for the whole invoice.
+    `rows` are {entry, description, rate, photos} in the order to print, `photos` being the row's
+    photo slots to bill (None = all). Editing a draft keeps the lines (and their photos) of rows
+    still picked, adds new ones and drops the rest."""
+    if instance is None:
+        if quotation.status == Quotation.Status.INVOICED:
+            raise ValidationError("This quotation already has an invoice. Open that invoice, or cancel it first.")
+    elif instance.status != Invoice.Status.DRAFT:
+        raise ValidationError("Issued invoices can't be edited. Cancel it and issue a new one.")
+    if not rows:
+        raise ValidationError({"rows": "Tick at least one row to bill."})
+    entries = {e.id: e for e in quotation.entries.all()}
+    picked = [r["entry"] for r in rows]
+    if any(e not in entries for e in picked) or len(set(picked)) != len(picked):
+        raise ValidationError({"rows": "The quotation's rows changed meanwhile. Reload and try again."})
+
+    profile = CompanyProfile.load()
+    tax_rate = _default_tax_rate(profile)
+    rates = [Decimal(r["rate"]) for r in rows]
+    shares = _spread_discount(Decimal(discount or 0), rates)
+
+    if instance is None:
+        date = data.get("invoice_date") or timezone.localdate()
+        data["invoice_date"] = date
+        data.setdefault("due_date", date + datetime.timedelta(days=profile.invoice_due_days))
+        data.setdefault("terms", profile.invoice_terms)
+        instance = Invoice(
+            created_by=user, client=quotation.client, booking=quotation.booking, quotation=quotation,
+            place_of_supply=quotation.place_of_supply, phone=quotation.phone, from_rows=True, **data,
+        )
+    else:
+        for k, v in data.items():
+            setattr(instance, k, v)
+    _check_end_date(instance.invoice_date, instance.due_date, "due_date", "Due date", "invoice date")
+    lines = [{"quantity": 1, "rate": rate, "discount": share, "tax_rate": tax_rate} for rate, share in zip(rates, shares)]
+    totals = calc.compute_document(lines, intra_state=_intra_state(instance.place_of_supply))
+    for f in ("subtotal", "discount_total", "taxable_total", "cgst_total", "sgst_total", "igst_total", "round_off", "total"):
+        setattr(instance, f, getattr(totals, f))
+    instance.updated_by = user
+    created = instance.pk is None
+    instance.save()
+
+    existing = {i.source_entry_id: i for i in instance.items.all() if i.source_entry_id}
+    kept = []
+    for n, (row, line, result) in enumerate(zip(rows, lines, totals.lines)):
+        entry = entries[row["entry"]]
+        item = existing.get(entry.id) or InvoiceItem(invoice=instance, source_entry=entry, photo_width=entry.photo_width, photo_height=entry.photo_height)
+        # Photos picked for the invoice: copied from the quotation row into the same slot; unpicked ones removed.
+        wanted = set(row["photos"]) if row.get("photos") is not None else {n for n in (1, 2, 3)}
+        for number, slot in enumerate(InvoiceItem.PHOTO_SLOTS, start=1):
+            source, billed = getattr(entry, slot), getattr(item, slot)
+            if number in wanted and source and not billed:
+                billed.save(Path(source.name).name, _copy_photo(source), save=False)
+            elif number not in wanted and billed:
+                billed.delete(save=False)
+        item.description = (row.get("description") or "").strip() or entry.description  # may be blank: a photo-only row
+        item.sac, item.quantity, item.unit = profile.default_sac, 1, "Nos"
+        item.rate, item.discount, item.tax_rate = line["rate"], line["discount"], tax_rate
+        item.taxable_amount, item.cgst, item.sgst, item.igst, item.amount = (
+            result.taxable_amount, result.cgst, result.sgst, result.igst, result.amount,
+        )
+        item.order = n
+        item.save()
+        kept.append(item.pk)
+    for stale in instance.items.exclude(pk__in=kept):
+        stale.delete_photos()
+        stale.delete()
+
+    if created:
+        quotation.status = Quotation.Status.INVOICED
+        quotation.save(update_fields=["status", "updated_at"])
+    return instance
+
+
 def _items_of(doc) -> list[dict]:
     return [
         {f: getattr(i, f) for f in ("description", "sac", "quantity", "unit", "rate", "discount", "tax_rate")}
@@ -377,6 +490,8 @@ def delete_draft_invoice(invoice: Invoice):
     if invoice.status != Invoice.Status.DRAFT:
         raise ValidationError("Issued invoices can't be deleted — cancel them instead (the number stays used).")
     quotation = invoice.quotation
+    for item in invoice.items.all():
+        item.delete_photos()
     invoice.delete()
     _release_quotation(quotation)
 

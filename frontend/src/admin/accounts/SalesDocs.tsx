@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { ArrowLeft, CheckCircle2, Plus, Search } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { useAuth } from '@/shared/auth/useAuth'
 import { daysUntil, fmtDate } from '@/shared/dates'
@@ -28,6 +28,7 @@ import {
 } from './api'
 import { DocumentEditor, type Prefill } from './DocumentEditor'
 import { GARLAND_LINE } from './garland'
+import { InvoiceRowsEditor } from './InvoiceRowsEditor'
 import { QuotationEditor, type QuotationPrefill } from './QuotationEditor'
 import { ReceiptForm } from './Receipts'
 import { DocStatus, FileButton, Money, PreviewButton } from './ui'
@@ -102,7 +103,7 @@ export function InvoicesPage() {
         }}
         newTo="/admin/accounts/invoices/new"
         newLabel="New invoice"
-        canCreate={hasRole('OWNER', 'ACCOUNTANT')}
+        canCreate={hasRole('OWNER', 'MANAGER', 'ACCOUNTANT')}
       >
         <select
           aria-label="Status"
@@ -302,8 +303,131 @@ function NewQuotationForm() {
   )
 }
 
-/** /accounts/invoices/new?booking=ID prefills client, event and one line from the booking. */
+/**
+ * /accounts/invoices/new?quotation=ID bills rows picked from that quotation; with no quotation,
+ * a quotation is picked first (?booking=ID: from that event's quotations, straight to the only
+ * one there is). ?blank=1 (with or without ?booking=ID) opens the plain GST line editor instead.
+ */
 function NewInvoiceForm() {
+  const [params] = useSearchParams()
+  const quotationId = Number(params.get('quotation')) || 0
+  const bookingId = Number(params.get('booking')) || 0
+  if (quotationId) return <NewInvoiceFromQuotation id={quotationId} />
+  if (!params.get('blank')) return <PickQuotationToBill booking={bookingId} />
+  return <NewBlankInvoiceForm />
+}
+
+function NewInvoiceFromQuotation({ id }: { id: number }) {
+  const { data: q, isLoading, error } = useQuotation(id)
+  if (!q) return <QueryState isLoading={isLoading} error={error} />
+  return (
+    <div>
+      <BackLink to={`/admin/accounts/quotations/${q.id}`} label={`Back to quotation ${q.number}`} />
+      <h2 className="mb-1 text-2xl font-semibold text-brand-800">New invoice from {q.number}</h2>
+      <p className="mb-4 text-sm text-stone-600">
+        {q.client_name}
+        {q.venue && ` · ${q.venue}`}
+      </p>
+      {q.invoice ? (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          This quotation already has an invoice:{' '}
+          <Link to={`/admin/accounts/invoices/${q.invoice.id}`} className="font-medium underline">
+            {q.invoice.number ?? 'draft'}
+          </Link>
+          . Open it, or cancel it to bill again.
+        </p>
+      ) : q.entries.length === 0 ? (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">This quotation has no rows to bill.</p>
+      ) : (
+        <InvoiceRowsEditor quotation={q} />
+      )}
+    </div>
+  )
+}
+
+/** Step one of a new invoice: which quotation to bill. From an event (`booking`), only its quotations. */
+function PickQuotationToBill({ booking }: { booking: number }) {
+  const [search, setSearch] = useState('')
+  const debounced = useDebounced(search)
+  const { data, isLoading, error } = useQuotations({ search: debounced, page_size: 20, ordering: '-date,-id', ...(booking && { booking }) })
+  const billable = data?.results.filter((q) => !q.invoice && q.entries.length > 0) ?? []
+  // From an event with exactly one quotation to bill, there's nothing to pick.
+  if (booking && !debounced && data && data.results.length === 1 && billable.length === 1) {
+    return <Navigate replace to={`/admin/accounts/invoices/new?quotation=${billable[0].id}`} />
+  }
+  return (
+    <div>
+      {booking ? <BackLink to={`/admin/events/${booking}`} label="Back to event" /> : <BackLink to="/admin/accounts/invoices" label="Invoices" />}
+      <h2 className="mb-1 text-2xl font-semibold text-brand-800">{booking ? 'New invoice for this event' : 'New invoice'}</h2>
+      <p className="mb-4 text-sm text-stone-600">
+        {booking && data && data.results.length === 0 && !debounced
+          ? 'This event has no quotation yet. Make a quotation first, then bill its rows, or start a blank invoice below.'
+          : 'Pick the quotation to bill. Its rows and photos come into the invoice, and you choose which ones to bill.'}
+      </p>
+      <label className="relative mb-4 block max-w-sm">
+        <span className="sr-only">Search quotations</span>
+        <Search className="absolute top-2.5 left-3 size-4 text-stone-400" />
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search quotation, client…"
+          className="w-full rounded-lg border border-stone-300 bg-white py-2 pr-3 pl-9 text-sm"
+        />
+      </label>
+      <QueryState isLoading={isLoading} error={error} />
+      {data && data.results.length === 0 && <EmptyState>No quotations found.</EmptyState>}
+      {data && data.results.length > 0 && (
+        <ul className="divide-y divide-stone-100 rounded-xl border border-stone-200 bg-white">
+          {data.results.map((q) => (
+            <li key={q.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-stone-900">
+                  {q.number} · {q.client_name}
+                </p>
+                <p className="text-xs text-stone-500">
+                  {fmtDate(q.date)}
+                  {q.venue && ` · ${q.venue}`} · {q.entries.length} row{q.entries.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              {q.invoice ? (
+                <Link to={`/admin/accounts/invoices/${q.invoice.id}`} className="text-sm text-brand-700 hover:underline">
+                  Invoiced · {q.invoice.number ?? 'draft'}
+                </Link>
+              ) : q.entries.length ? (
+                <Link
+                  to={`/admin/accounts/invoices/new?quotation=${q.id}`}
+                  className="rounded-lg bg-brand-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-800"
+                >
+                  Bill this
+                </Link>
+              ) : (
+                <span className="text-xs text-stone-400">No rows</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-4 text-sm text-stone-500">
+        {booking ? (
+          <>
+            <Link to={`/admin/accounts/quotations/new?booking=${booking}`} className="text-brand-700 hover:underline">
+              New quotation for this event
+            </Link>
+            {' · '}
+          </>
+        ) : (
+          'Not from a quotation? '
+        )}
+        <Link to={`/admin/accounts/invoices/new?blank=1${booking ? `&booking=${booking}` : ''}`} className="text-brand-700 hover:underline">
+          Blank invoice
+        </Link>
+      </p>
+    </div>
+  )
+}
+
+/** /accounts/invoices/new?booking=ID prefills client, event and one line from the booking. */
+function NewBlankInvoiceForm() {
   const [params] = useSearchParams()
   const bookingId = Number(params.get('booking')) || 0
   const { data: settings } = useSettings()
@@ -345,8 +469,10 @@ export function EditDocumentPage({ kind }: { kind: 'invoice' | 'quotation' }) {
   const invoice = useInvoice(kind === 'invoice' ? id : 0)
   const quotation = useQuotation(kind === 'quotation' ? id : 0)
   const doc = kind === 'invoice' ? invoice.data : quotation.data
+  // An invoice made from a quotation's rows is edited with those rows.
+  const source = useQuotation(invoice.data?.from_rows && invoice.data.quotation ? invoice.data.quotation : 0)
   const fromLead = Boolean((useLocation().state as { fromLead?: boolean } | null)?.fromLead)
-  if (!settings || !taxRates || !doc) return <FullPageSpinner />
+  if (!settings || !taxRates || !doc || (invoice.data?.from_rows && invoice.data.quotation && !source.data)) return <FullPageSpinner />
   return (
     <div>
       {/* Opened from the lead's page, so the way back is to the lead. */}
@@ -356,7 +482,13 @@ export function EditDocumentPage({ kind }: { kind: 'invoice' | 'quotation' }) {
         <BackLink to={`/admin/accounts/${kind}s/${id}`} label="Back" />
       )}
       <h2 className="mb-4 text-2xl font-semibold text-brand-800">Edit {kind === 'invoice' ? 'draft invoice' : `quotation ${doc.number}`}</h2>
-      {'entries' in doc ? <QuotationEditor doc={doc} /> : <DocumentEditor kind={kind} doc={doc} />}
+      {'entries' in doc ? (
+        <QuotationEditor doc={doc} />
+      ) : 'from_rows' in doc && doc.from_rows && source.data ? (
+        <InvoiceRowsEditor quotation={source.data} doc={doc} />
+      ) : (
+        <DocumentEditor kind={kind} doc={doc} />
+      )}
     </div>
   )
 }
@@ -381,7 +513,7 @@ export function InvoiceViewPage() {
 function InvoiceView({ inv }: { inv: Invoice }) {
   const { hasRole } = useAuth()
   const navigate = useNavigate()
-  const canWrite = hasRole('OWNER', 'ACCOUNTANT')
+  const canWrite = hasRole('OWNER', 'MANAGER', 'ACCOUNTANT')
   const issue = useAccountsMutation(accounts.issueInvoice)
   const remove = useAccountsMutation(accounts.deleteInvoice)
   const cancel = useAccountsMutation(accounts.cancelInvoice)
@@ -399,6 +531,7 @@ function InvoiceView({ inv }: { inv: Invoice }) {
         status={<DocStatus kind="invoice" status={inv.status} label={inv.status === 'ISSUED' ? 'Unpaid' : inv.status_label} />}
         subtitle={`${inv.client_name} · ${fmtDate(inv.invoice_date)}${inv.due_date ? ` · due ${fmtDate(inv.due_date)}` : ''}`}
       >
+        <PreviewButton url={`/accounts/invoices/${inv.id}/pdf/`} title={`Preview · ${inv.number ?? 'draft invoice'}`} />
         <FileButton url={`/accounts/invoices/${inv.id}/pdf/`} label="PDF" />
         {canWrite && inv.status === 'DRAFT' && (
           <>
@@ -520,6 +653,7 @@ export function QuotationViewPage() {
 
 function QuotationView({ q }: { q: Quotation }) {
   const navigate = useNavigate()
+  const canBill = useAuth().hasRole('OWNER', 'MANAGER', 'ACCOUNTANT')
   const setStatus = useAccountsMutation(accounts.quotationStatus)
   const remove = useAccountsMutation(accounts.deleteQuotation)
   const editable = q.status !== 'INVOICED'
@@ -538,6 +672,21 @@ function QuotationView({ q }: { q: Quotation }) {
           <Link to={`/admin/accounts/quotations/${q.id}/edit`} className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm hover:bg-stone-50">
             Edit
           </Link>
+        )}
+        {q.invoice ? (
+          <Link
+            to={`/admin/accounts/invoices/${q.invoice.id}`}
+            className="rounded-lg border border-brand-300 bg-brand-50 px-4 py-2 text-sm font-medium text-brand-800 hover:bg-brand-100"
+          >
+            Invoice {q.invoice.number ?? '(draft)'}
+          </Link>
+        ) : (
+          q.entries.length > 0 &&
+          canBill && (
+            <Link to={`/admin/accounts/invoices/new?quotation=${q.id}`} className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-medium text-white hover:bg-brand-800">
+              Make invoice
+            </Link>
+          )
         )}
         {q.status === 'DRAFT' && (
           <Button variant="secondary" loading={setStatus.isPending} onClick={() => setStatus.mutate({ id: q.id, status: 'SENT' })}>
@@ -694,6 +843,8 @@ function Line({ label, value }: { label: ReactNode; value: ReactNode }) {
 
 function DocBody({ doc }: { doc: Invoice | Quotation }) {
   const intra = Number(doc.igst_total) === 0
+  // Made from a quotation's rows: shown as on its PDF, one rate per row, then one discount for the whole invoice.
+  const rowsLayout = 'from_rows' in doc && doc.from_rows
   return (
     <section className="rounded-xl border border-stone-200 bg-white p-5">
       <div className="mb-4 grid gap-4 text-sm sm:grid-cols-2">
@@ -738,40 +889,67 @@ function DocBody({ doc }: { doc: Invoice | Quotation }) {
           <thead className="border-b border-stone-200 text-left text-xs text-stone-500">
             <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium [&>th:first-child]:pl-0 [&>th:last-child]:pr-0">
               <th>Description</th>
-              <th className="text-right">Qty</th>
-              <th className="text-right">Rate</th>
-              <th className="text-right">Disc.</th>
-              <th className="text-right">Amount</th>
+              {rowsLayout ? (
+                <th className="text-right">Rate</th>
+              ) : (
+                <>
+                  <th className="text-right">Qty</th>
+                  <th className="text-right">Rate</th>
+                  <th className="text-right">Disc.</th>
+                  <th className="text-right">Amount</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-100">
             {doc.items.map((i, n) => (
               <tr key={n} className="align-top [&>td]:px-3 [&>td]:py-3 [&>td:first-child]:pl-0 [&>td:last-child]:pr-0">
                 <td className="leading-snug">
-                  {i.description}
+                  {i.images?.some(Boolean) && (
+                    <span className="mb-2 flex flex-wrap gap-1.5">
+                      {i.images.filter(Boolean).map((src, k) => (
+                        <img key={k} src={src!} alt={`Line ${n + 1} photo ${k + 1}`} className="h-16 w-28 rounded-md object-cover ring-1 ring-stone-200" />
+                      ))}
+                    </span>
+                  )}
+                  <span className="whitespace-pre-line">{i.description || (rowsLayout && <span className="text-stone-400">(photo only)</span>)}</span>
                   <span className="mt-1 block text-xs text-stone-500 tabular-nums">
                     {i.sac && `SAC ${i.sac} · `}GST {Number(i.tax_rate)}%
                   </span>
                 </td>
-                <td className="text-right whitespace-nowrap tabular-nums">
-                  {Number(i.quantity)} {i.unit}
-                </td>
-                <td className="text-right whitespace-nowrap tabular-nums">
-                  <Money value={i.rate} />
-                </td>
-                <td className="text-right whitespace-nowrap tabular-nums">
-                  {Number(i.discount) ? <Money value={i.discount} /> : <span className="text-stone-400">—</span>}
-                </td>
-                <td className="text-right font-medium whitespace-nowrap tabular-nums">
-                  <Money value={i.amount} />
-                </td>
+                {rowsLayout ? (
+                  <td className="text-right font-medium whitespace-nowrap tabular-nums">
+                    <Money value={i.rate} />
+                  </td>
+                ) : (
+                  <>
+                    <td className="text-right whitespace-nowrap tabular-nums">
+                      {Number(i.quantity)} {i.unit}
+                    </td>
+                    <td className="text-right whitespace-nowrap tabular-nums">
+                      <Money value={i.rate} />
+                    </td>
+                    <td className="text-right whitespace-nowrap tabular-nums">
+                      {Number(i.discount) ? <Money value={i.discount} /> : <span className="text-stone-400">—</span>}
+                    </td>
+                    <td className="text-right font-medium whitespace-nowrap tabular-nums">
+                      <Money value={i.amount} />
+                    </td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <dl className="mt-5 ml-auto max-w-xs space-y-1.5 border-t border-stone-100 pt-4 text-sm tabular-nums">
-        <Line label="Taxable value" value={<Money value={doc.taxable_total} />} />
+        {rowsLayout && (
+          <>
+            <Line label="Total of rows" value={<Money value={doc.subtotal} />} />
+            {Number(doc.discount_total) > 0 && <Line label="Discount" value={<Money value={-Number(doc.discount_total)} />} />}
+          </>
+        )}
+        {(!rowsLayout || Number(doc.discount_total) > 0) && <Line label="Taxable value" value={<Money value={doc.taxable_total} />} />}
         {intra ? (
           <>
             <Line label="CGST" value={<Money value={doc.cgst_total} />} />

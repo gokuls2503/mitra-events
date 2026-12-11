@@ -201,7 +201,7 @@ class QuotationViewSet(viewsets.ModelViewSet):
     ordering_fields = ["date", "total", "number", "id"]
 
     def get_queryset(self):
-        return Quotation.objects.select_related("client", "booking").prefetch_related("items", "images", "entries")
+        return Quotation.objects.select_related("client", "booking").prefetch_related("items", "images", "entries", "invoices")
 
     @staticmethod
     def _rows(data: dict) -> dict:
@@ -301,6 +301,16 @@ class QuotationViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(quotation).data)
 
     @action(detail=True, methods=["post"])
+    def invoice(self, request, pk=None):
+        """A draft invoice from the rows picked on this quotation."""
+        body = s.InvoiceFromQuotationSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = dict(body.validated_data)
+        rows = [dict(r) for r in data.pop("rows")]
+        invoice = run(services.save_invoice_from_quotation, self.get_object(), rows=rows, user=request.user, **data)
+        return Response(s.InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
     def convert(self, request, pk=None):
         invoice = run(services.quotation_to_invoice, self.get_object(), user=request.user)
         return Response(s.InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
@@ -331,6 +341,7 @@ class InvoiceFilter(SalesDocFilter):
 
 
 class InvoiceViewSet(AccountsAccess, viewsets.ModelViewSet):
+    write_roles = QUOTERS  # whoever makes quotations bills them too
     serializer_class = s.InvoiceSerializer
     filterset_class = InvoiceFilter
     search_fields = ["number", "client__name", "client__phone", "billing_name", "booking__title"]
@@ -348,6 +359,8 @@ class InvoiceViewSet(AccountsAccess, viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         data = dict(serializer.validated_data)
+        if serializer.instance.from_rows:
+            raise ValidationError("This invoice was made from a quotation's rows: change it with its rows instead.")
         items = data.pop("items", None) or [dict(i) for i in services._items_of(serializer.instance)]
         serializer.instance = run(services.save_invoice, items=items, user=self.request.user, instance=serializer.instance, **data)
 
@@ -355,6 +368,19 @@ class InvoiceViewSet(AccountsAccess, viewsets.ModelViewSet):
         if instance.status != Invoice.Status.DRAFT:
             raise ValidationError("Issued invoices can't be deleted — cancel them instead (the number stays used).")
         run(services.delete_draft_invoice, instance)
+
+    @action(detail=True, methods=["post"])
+    def rows(self, request, pk=None):
+        """Changes a draft invoice made from a quotation: the rows picked, their rates, the discount."""
+        invoice = self.get_object()
+        if not invoice.from_rows or invoice.quotation is None:
+            raise ValidationError("This invoice wasn't made from a quotation's rows.")
+        body = s.InvoiceFromQuotationSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = dict(body.validated_data)
+        rows = [dict(r) for r in data.pop("rows")]
+        invoice = run(services.save_invoice_from_quotation, invoice.quotation, rows=rows, user=request.user, instance=invoice, **data)
+        return Response(self.get_serializer(self.get_queryset().get(pk=invoice.pk)).data)
 
     @action(detail=True, methods=["post"])
     def issue(self, request, pk=None):
@@ -370,6 +396,8 @@ class InvoiceViewSet(AccountsAccess, viewsets.ModelViewSet):
     def pdf(self, request, pk=None):
         inv = self.get_object()
         name = (inv.number or f"draft-{inv.pk}").replace("/", "-")
+        if inv.from_rows:
+            return exports.pdf_response("pdf/invoice.html", exports.invoice_context(inv), name)
         return exports.pdf_response("pdf/document.html", exports.document_context(inv, "invoice"), name)
 
 
@@ -383,6 +411,7 @@ class ReceiptFilter(SalesDocFilter):
 
 
 class ReceiptViewSet(AccountsAccess, mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    write_roles = QUOTERS  # payments are recorded against invoices by the same people
     serializer_class = s.ReceiptSerializer
     filterset_class = ReceiptFilter
     search_fields = ["number", "client__name", "client__phone", "reference"]

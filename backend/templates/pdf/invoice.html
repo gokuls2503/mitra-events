@@ -1,0 +1,152 @@
+<!doctype html>
+{% comment %}
+  Invoice made from a quotation's rows, on the Mitra letterpad in the quotation's layout:
+  title and number, From / To, venue and event, the rows billed (photos, description, rate),
+  then discount, GST and the total amount.
+{% endcomment %}
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invoice {{ doc.number|default:'draft' }}</title>
+<style>
+{% include "pdf/_letterpad_styles.html" %}
+  /* ---------- Body ---------- */
+  .content { padding: 0 16mm; }
+  .label { font-family: "Tinos", serif; font-weight: 700; font-size: 10.5pt; color: var(--purple); letter-spacing: 0.4mm; margin-bottom: 1mm; }
+
+  table.parties { width: 100%; border-collapse: collapse; line-height: 1.35; }
+  table.parties td { width: 50%; vertical-align: top; padding: 0; }
+  table.parties td.to { text-align: right; }
+  .party-name { font-weight: 500; }
+  .muted { color: #444; }
+  .address { white-space: pre-line; }
+
+  .event { margin-top: 8mm; text-align: center; line-height: 1.45; }
+  .event .venue { font-size: 12pt; font-weight: 500; }
+
+  table.rows { width: 100%; border-collapse: collapse; margin-top: 8mm; }
+  table.rows col.num { width: 8mm; }
+  table.rows col.dash { width: 10mm; }
+  table.rows col.amt { width: 30mm; }
+  table.rows td { padding: 0; vertical-align: top; }
+  tr.row td { padding: 2.2mm 0; page-break-inside: avoid; }
+  tr.row td.desc { padding-right: 6mm; line-height: 1.35; white-space: pre-line; }
+  tbody.entry { break-inside: avoid; page-break-inside: avoid; }  /* a row's photos never part from their line */
+  tr.photo-row td { padding: 3mm 0 0; }
+  tr.row.after-photo td { padding-top: 1.5mm; }
+  /* Up to three photos side by side; the first row's are larger. Content width here is 170mm. */
+  .photos { font-size: 0; white-space: nowrap; break-inside: avoid; page-break-inside: avoid; }
+  .photos img { display: inline-block; vertical-align: top; object-fit: cover; margin-right: 2mm; break-inside: avoid;
+                border: 0.25mm solid #e4e1e6; border-radius: 1mm; }
+  .photos img:last-child { margin-right: 0; }
+  /* Other rows: one small size however many photos. The first row's are always larger than these. */
+  .photos img { width: 48mm; height: 32mm; }
+  .photos.lead.n1 img { width: 170mm; height: 95mm; }
+  .photos.lead.n2 img { width: 84mm; height: 60mm; }
+  .photos.lead.n3 img { width: 55mm; height: 44mm; }
+  td.dash { text-align: center; color: #555; }
+  td.amt { text-align: right; font-variant-numeric: tabular-nums; }
+  td.amt.blank { color: #444; }
+
+  .doc-title { text-align: center; margin-bottom: 5mm; }
+  .doc-title h1 { margin: 0; font-family: "Tinos", serif; font-size: 15pt; letter-spacing: 1mm; color: var(--purple); }
+  .doc-title .meta { margin-top: 1mm; font-size: 9pt; color: #444; }
+  .draft { color: #b45309; font-weight: 500; }
+
+  table.totals { margin: 6mm 0 0 auto; border-collapse: collapse; width: 85mm; font-variant-numeric: tabular-nums; page-break-inside: avoid; }
+  table.totals td { padding: 1.2mm 0; }
+  table.totals td.v { text-align: right; }
+  table.totals tr.grand td { border-top: 0.5mm solid var(--purple); padding-top: 2mm; font-size: 11.5pt; font-weight: 600; color: var(--purple); }
+  .words { margin-top: 2mm; text-align: right; font-size: 8.5pt; color: #333; }
+  .paid { margin-top: 1mm; text-align: right; font-size: 9pt; }
+
+  .notes { margin-top: 10mm; font-size: 8.5pt; color: #333; page-break-inside: avoid; }
+  .notes h3 { margin: 0 0 1mm; font-size: 8pt; font-weight: 500; color: var(--purple); letter-spacing: 0.3mm; text-transform: uppercase; }
+  .notes pre { margin: 0 0 3mm; font-family: inherit; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+{% include "pdf/_letterpad.html" %}
+
+<div class="content">
+  <div class="doc-title">
+    <h1>TAX INVOICE</h1>
+    <div class="meta">
+      {% if doc.number %}No. {{ doc.number }}{% else %}<span class="draft">DRAFT · not yet issued</span>{% endif %}
+      &nbsp;·&nbsp; Date {{ doc.invoice_date|date:"d-m-Y" }}{% if doc.due_date %} &nbsp;·&nbsp; Due {{ doc.due_date|date:"d-m-Y" }}{% endif %}
+    </div>
+  </div>
+  <table class="parties">
+    <tr>
+      <td>
+        <div class="label">FROM</div>
+        <div class="party-name">{{ company.legal_name }}</div>
+        {% if from_phones %}<div>Ph {{ from_phones }}</div>{% endif %}
+        {% if company.gstin %}<div class="muted">GSTIN {{ company.gstin }}</div>{% endif %}
+        {% if company.address %}<div class="muted address">{{ company.address }}</div>{% endif %}
+      </td>
+      <td class="to">
+        <div class="label">TO</div>
+        <div class="party-name">{{ party_name }}</div>
+        {% if party_phone %}<div>Ph {{ party_phone }}</div>{% endif %}
+        {% if party_gstin %}<div class="muted">GSTIN {{ party_gstin }}</div>{% endif %}
+        {% if party_address %}<div class="muted address">{{ party_address }}</div>{% endif %}
+      </td>
+    </tr>
+  </table>
+
+  {% if venue or event_type or event_dates %}
+  <div class="event">
+    {% if venue %}<div class="venue">{{ venue }}</div>{% endif %}
+    {% if event_type %}<div>{{ event_type }}</div>{% endif %}
+    {% if event_dates %}<div>{{ event_dates }}</div>{% endif %}
+  </div>
+  {% endif %}
+
+  <table class="rows">
+    <colgroup><col class="num"><col><col class="dash"><col class="amt"></colgroup>
+    {% for r in rows %}
+    <tbody class="entry">
+    {% if r.photos %}
+    <tr class="photo-row">
+      <td></td>
+      <td colspan="3"><div class="photos n{{ r.photos|length }}{% if forloop.first %} lead{% endif %}">{% for src in r.photos %}<img src="{{ src }}" alt=""{% if r.photo_style %} style="{{ r.photo_style }}"{% endif %}>{% endfor %}</div></td>
+    </tr>
+    {% endif %}
+    <tr class="row{% if r.photos %} after-photo{% endif %}">
+      <td>{{ forloop.counter }}.</td>
+      <td class="desc">{{ r.description }}</td>
+      <td class="dash">--</td>
+      <td class="amt">{{ r.rate|floatformat:2 }}</td>
+    </tr>
+    </tbody>
+    {% endfor %}
+  </table>
+
+  <table class="totals">
+    <tr><td>Total of rows</td><td class="v">{{ doc.subtotal|floatformat:2 }}</td></tr>
+    {% if doc.discount_total %}<tr><td>Discount</td><td class="v">- {{ doc.discount_total|floatformat:2 }}</td></tr>
+    <tr><td>Taxable value</td><td class="v">{{ doc.taxable_total|floatformat:2 }}</td></tr>{% endif %}
+    {% if intra_state %}
+    <tr><td>CGST @ {{ half_rate|floatformat:"-2" }}%</td><td class="v">{{ doc.cgst_total|floatformat:2 }}</td></tr>
+    <tr><td>SGST @ {{ half_rate|floatformat:"-2" }}%</td><td class="v">{{ doc.sgst_total|floatformat:2 }}</td></tr>
+    {% else %}
+    <tr><td>IGST @ {{ tax_rate|floatformat:"-2" }}%</td><td class="v">{{ doc.igst_total|floatformat:2 }}</td></tr>
+    {% endif %}
+    {% if doc.round_off %}<tr><td>Round off</td><td class="v">{{ doc.round_off|floatformat:2 }}</td></tr>{% endif %}
+    <tr class="grand"><td>Total amount</td><td class="v">₹ {{ doc.total|floatformat:2 }}</td></tr>
+  </table>
+  <div class="words">{{ amount_words }}</div>
+  {% if issued and doc.amount_paid %}
+  <div class="paid">Received {{ doc.amount_paid|floatformat:2 }} &nbsp;·&nbsp; <strong>Balance due ₹ {{ balance|floatformat:2 }}</strong></div>
+  {% endif %}
+
+  {% if doc.notes or doc.terms %}
+  <div class="notes">
+    {% if doc.notes %}<h3>Notes</h3><pre>{{ doc.notes }}</pre>{% endif %}
+    {% if doc.terms %}<h3>Terms and conditions</h3><pre>{{ doc.terms }}</pre>{% endif %}
+  </div>
+  {% endif %}
+</div>
+</body>
+</html>

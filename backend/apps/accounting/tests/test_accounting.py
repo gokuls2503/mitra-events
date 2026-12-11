@@ -536,11 +536,12 @@ class TestPermissions:
         for url in ("/api/v1/accounts/invoices/", "/api/v1/accounts/quotations/", "/api/v1/accounts/settings/", "/api/v1/accounts/ledgers/"):
             assert c.get(url).status_code == 403, url
 
-    def test_manager_reads_invoices_but_cannot_write_or_see_reports(self, setup):
+    def test_manager_handles_invoices_but_cannot_see_reports(self, setup):
+        # Managers make quotations, so they bill them too (invoices and payments), but the books stay closed.
         inv = issued_invoice(setup["client"])
         c = api(setup["manager"])
         assert c.get(f"/api/v1/accounts/invoices/{inv.pk}/").status_code == 200
-        assert c.post(f"/api/v1/accounts/invoices/{inv.pk}/cancel/", {"reason": "x"}, format="json").status_code == 403
+        assert c.post(f"/api/v1/accounts/invoices/{inv.pk}/cancel/", {"reason": "x"}, format="json").status_code == 200
         assert c.get("/api/v1/accounts/reports/profit-loss/").status_code == 403
 
     def test_manager_sees_no_margin_on_event_summary(self, setup):

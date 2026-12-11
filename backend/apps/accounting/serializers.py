@@ -223,7 +223,7 @@ class LedgerSerializer(serializers.ModelSerializer):
 
 
 class ItemSerializer(serializers.Serializer):
-    description = serializers.CharField(max_length=300)
+    description = serializers.CharField(max_length=1000)
     sac = serializers.CharField(max_length=8, required=False, allow_blank=True, default="")
     quantity = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
     unit = serializers.CharField(max_length=20, required=False, allow_blank=True, default="Nos")
@@ -312,6 +312,12 @@ class QuotationSerializer(EventTypesFieldsMixin, SalesDocumentSerializer):
     event_types = event_types_field()
     event_type_label = serializers.CharField(source="event_types_label", read_only=True)
     images = QuotationImageSerializer(many=True, read_only=True)
+    # The invoice made from this quotation (not cancelled), if any.
+    invoice = serializers.SerializerMethodField()
+
+    def get_invoice(self, q):
+        inv = next((i for i in q.invoices.all() if i.status != Invoice.Status.CANCELLED), None)
+        return {"id": inv.id, "number": inv.number, "status": inv.status} if inv else None
 
     def validate(self, attrs):
         attrs = self.sync_event_types(super().validate(attrs))
@@ -329,7 +335,7 @@ class QuotationSerializer(EventTypesFieldsMixin, SalesDocumentSerializer):
         fields = [
             "id", "number", "client", "client_name", "client_phone", "phone", "client_gstin", "booking", "booking_title", "booking_number",
             "lead", "lead_name", "event_type", "event_types", "event_type_label", "date", "valid_until", "status", "status_label", "place_of_supply", "place_of_supply_name",
-            "venue", "notes", "terms", "items", "entries", "images", *TOTAL_FIELDS, "created_at",
+            "venue", "notes", "terms", "items", "entries", "images", "invoice", *TOTAL_FIELDS, "created_at",
         ]
         read_only_fields = ["number", "status", *TOTAL_FIELDS, "created_at"]
         extra_kwargs = {"date": {"required": False}, "terms": {"required": False}}
@@ -346,7 +352,41 @@ class AllocationReadSerializer(serializers.ModelSerializer):
         fields = ["id", "receipt", "receipt_number", "receipt_date", "receipt_cancelled", "invoice", "invoice_number", "amount"]
 
 
+class InvoiceItemSerializer(ItemSerializer):
+    """An invoice line; lines made from a quotation row also carry its photos and printed size."""
+
+    id = serializers.IntegerField(read_only=True)
+    source_entry = serializers.IntegerField(source="source_entry_id", read_only=True, allow_null=True)
+    images = serializers.SerializerMethodField()
+    photo_width = serializers.DecimalField(max_digits=4, decimal_places=1, read_only=True, allow_null=True)
+    photo_height = serializers.DecimalField(max_digits=4, decimal_places=1, read_only=True, allow_null=True)
+
+    def get_images(self, item):
+        if not hasattr(item, "PHOTO_SLOTS"):
+            return [None] * 3
+        return [f.url if f else None for f in (getattr(item, s) for s in item.PHOTO_SLOTS)]
+
+
+class InvoiceRowSerializer(serializers.Serializer):
+    entry = serializers.IntegerField()
+    # The row's photo slots (1-3) to print on the invoice; left out = all of its photos.
+    photos = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=3), required=False, allow_null=True, default=None, max_length=3)
+    description = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="")
+    rate = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"))
+
+
+class InvoiceFromQuotationSerializer(serializers.Serializer):
+    """The rows picked from a quotation (in print order), the rate billed for each, one discount."""
+
+    rows = InvoiceRowSerializer(many=True, max_length=200)
+    discount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0"), required=False, default=Decimal("0"))
+    invoice_date = serializers.DateField(required=False)
+    due_date = serializers.DateField(required=False, allow_null=True)
+    notes = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+
+
 class InvoiceSerializer(SalesDocumentSerializer):
+    items = InvoiceItemSerializer(many=True)
     balance_due = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     allocations = AllocationReadSerializer(many=True, read_only=True)
     quotation_number = serializers.CharField(source="quotation.number", read_only=True, default=None)
@@ -358,11 +398,11 @@ class InvoiceSerializer(SalesDocumentSerializer):
             "quotation", "quotation_number", "invoice_date", "due_date", "status", "status_label",
             "place_of_supply", "place_of_supply_name", "notes", "terms", "items", *TOTAL_FIELDS,
             "amount_paid", "balance_due", "billing_name", "billing_address", "billing_gstin", "billing_phone",
-            "issued_at", "cancel_reason", "allocations", "created_at",
+            "issued_at", "cancel_reason", "allocations", "created_at", "from_rows",
         ]
         read_only_fields = [
             "number", "status", "quotation", *TOTAL_FIELDS, "amount_paid", "billing_name", "billing_address",
-            "billing_gstin", "billing_phone", "issued_at", "cancel_reason", "created_at",
+            "billing_gstin", "billing_phone", "issued_at", "cancel_reason", "created_at", "from_rows",
         ]
         extra_kwargs = {"invoice_date": {"required": False}, "terms": {"required": False}}
 

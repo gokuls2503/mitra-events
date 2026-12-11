@@ -216,7 +216,7 @@ class SalesDocument(AuditedModel):
 
 
 class LineItem(models.Model):
-    description = models.CharField(max_length=300)
+    description = models.CharField(max_length=1000)
     sac = models.CharField("SAC", max_length=8, blank=True)
     quantity = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("1"), validators=[MinValueValidator(Decimal("0.01"))])
     unit = models.CharField(max_length=20, blank=True, default="Nos")
@@ -351,6 +351,8 @@ class Invoice(SalesDocument):
     journal = models.OneToOneField(JournalEntry, null=True, blank=True, on_delete=models.PROTECT, related_name="invoice")
     issued_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=200, blank=True)
+    # Made from a quotation's rows: printed in the quotation's letterpad layout, with photos.
+    from_rows = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-invoice_date", "-id"]
@@ -364,7 +366,26 @@ class Invoice(SalesDocument):
 
 
 class InvoiceItem(LineItem):
+    """An invoice line. Lines made from a quotation row keep a copy of its photos and their
+    printed size, so later changes to the quotation don't alter the invoice."""
+
+    PHOTO_SLOTS = QuotationEntry.PHOTO_SLOTS
+
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="items")
+    source_entry = models.ForeignKey(QuotationEntry, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    image = models.ImageField(upload_to="invoices/%Y/%m/", blank=True)
+    image_2 = models.ImageField(upload_to="invoices/%Y/%m/", blank=True)
+    image_3 = models.ImageField(upload_to="invoices/%Y/%m/", blank=True)
+    photo_width = models.DecimalField("photo width (cm)", max_digits=4, decimal_places=1, null=True, blank=True)
+    photo_height = models.DecimalField("photo height (cm)", max_digits=4, decimal_places=1, null=True, blank=True)
+
+    @property
+    def photos(self):
+        return [f for f in (getattr(self, s) for s in self.PHOTO_SLOTS) if f]
+
+    def delete_photos(self):
+        for f in self.photos:
+            f.delete(save=False)
 
 
 # --- Receipts ---------------------------------------------------------------------

@@ -61,7 +61,7 @@ export function BillingSection({ booking }: { booking: Booking }) {
                 {q.number}
               </Link>
               <DocStatus kind="quotation" status={q.status} label={q.status_label} />
-              <Money value={q.total} className="ml-auto" />
+              {/* Quotations print no total, so none is shown here either. */}
             </li>
           ))}
           {data.drafts.map((d) => (

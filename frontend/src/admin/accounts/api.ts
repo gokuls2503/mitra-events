@@ -93,6 +93,12 @@ export interface Item {
   sgst?: string
   igst?: string
   amount?: string
+  /** Invoice lines made from a quotation row: the row it came from, its photos (3 slots) and printed size. */
+  id?: number
+  source_entry?: number | null
+  images?: (string | null)[]
+  photo_width?: string | null
+  photo_height?: string | null
 }
 
 interface SalesDoc {
@@ -150,6 +156,8 @@ export interface Quotation extends SalesDoc {
   status: QuotationStatus
   venue: string
   entries: QuotationEntry[]
+  /** The invoice made from this quotation (not cancelled), if any. */
+  invoice: { id: number; number: string | null; status: InvoiceStatus } | null
   /** Older layout's photos (kept; now copied into rows). */
   images: { id: number; image: string; kind: QuotationImageKind }[]
 }
@@ -180,6 +188,17 @@ export interface Invoice extends SalesDoc {
   issued_at: string | null
   cancel_reason: string
   allocations: Allocation[]
+  /** Made from a quotation's rows: printed in the quotation layout with photos, edited by its rows. */
+  from_rows: boolean
+}
+
+/** What's billed from a quotation: rows picked (in print order) with their rate, and one discount. */
+export interface InvoiceRowsBody {
+  rows: { entry: number; description: string; rate: string }[]
+  discount: string
+  invoice_date?: string
+  due_date?: string | null
+  notes?: string
 }
 
 export interface Receipt {
@@ -361,6 +380,8 @@ export const accounts = {
   convertQuotation: (id: number) => post<Invoice>(`/accounts/quotations/${id}/convert/`),
   saveInvoice: (data: Body & { id?: number }) => save<Invoice>('invoices', data),
   deleteInvoice: (id: number) => api.delete(`/accounts/invoices/${id}/`),
+  invoiceFromQuotation: ({ quotation, ...body }: InvoiceRowsBody & { quotation: number }) => post<Invoice>(`/accounts/quotations/${quotation}/invoice/`, body),
+  saveInvoiceRows: ({ id, ...body }: InvoiceRowsBody & { id: number }) => post<Invoice>(`/accounts/invoices/${id}/rows/`, body),
   issueInvoice: (id: number) => post<Invoice>(`/accounts/invoices/${id}/issue/`),
   cancelInvoice: ({ id, reason }: { id: number; reason: string }) => post<Invoice>(`/accounts/invoices/${id}/cancel/`, { reason }),
   createReceipt: (data: Body) => post<Receipt>('/accounts/receipts/', data),
