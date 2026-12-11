@@ -12,16 +12,7 @@ export function setPublicApiBase(url: string) {
   publicApi.defaults.baseURL = url
 }
 
-export type EventType =
-  | 'WEDDING'
-  | 'ENGAGEMENT'
-  | 'RECEPTION'
-  | 'BIRTHDAY'
-  | 'BABY_SHOWER'
-  | 'HOUSEWARMING'
-  | 'CORPORATE'
-  | 'TRADITIONAL'
-  | 'OTHER'
+export type EventType = 'WEDDING' | 'ENGAGEMENT' | 'RECEPTION' | 'BIRTHDAY' | 'BABY_SHOWER' | 'HOUSEWARMING' | 'CORPORATE' | 'TRADITIONAL' | 'OTHER'
 
 export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   WEDDING: 'Wedding',
@@ -88,6 +79,8 @@ export interface Service {
   is_featured: boolean
   seo_title: string
   seo_description: string
+  /** When the admin last saved the service; used for the sitemap. */
+  updated_at?: string
 }
 
 export interface ServiceImage {
@@ -141,16 +134,7 @@ export interface Faq {
 }
 
 export interface EstimatorOptions {
-  event_types: {
-    id: number
-    event_type: EventType
-    label: string
-    description: string
-    base_price: string
-    rate_per_sqft: string
-    min_sqft: number
-    max_sqft: number
-  }[]
+  event_types: { id: number; event_type: EventType; label: string; description: string; base_price: string; rate_per_sqft: string; min_sqft: number; max_sqft: number }[]
   addons: { id: number; name: string; description: string; pricing: 'FLAT' | 'PER_GUEST'; price: string }[]
 }
 
@@ -178,32 +162,16 @@ export interface EstimateResult {
 
 const get = async <T>(url: string) => (await publicApi.get<T>(url)).data
 
-export const settingsQuery = queryOptions({
-  queryKey: ['public', 'settings'],
-  queryFn: () => get<SiteSettings>('/website/settings/'),
-})
+export const settingsQuery = queryOptions({ queryKey: ['public', 'settings'], queryFn: () => get<SiteSettings>('/website/settings/') })
 
-export const servicesQuery = queryOptions({
-  queryKey: ['public', 'services'],
-  queryFn: () => get<Service[]>('/website/services/'),
-})
+export const servicesQuery = queryOptions({ queryKey: ['public', 'services'], queryFn: () => get<Service[]>('/website/services/') })
 
 export const serviceQuery = (slug: string) =>
-  queryOptions({
-    queryKey: ['public', 'services', slug],
-    queryFn: () => get<Service>(`/website/services/${encodeURIComponent(slug)}/`),
-    retry: false,
-  })
+  queryOptions({ queryKey: ['public', 'services', slug], queryFn: () => get<Service>(`/website/services/${encodeURIComponent(slug)}/`), retry: false })
 
-export const packagesQuery = queryOptions({
-  queryKey: ['public', 'packages'],
-  queryFn: () => get<Package[]>('/website/packages/'),
-})
+export const packagesQuery = queryOptions({ queryKey: ['public', 'packages'], queryFn: () => get<Package[]>('/website/packages/') })
 
-export const galleryQuery = queryOptions({
-  queryKey: ['public', 'gallery'],
-  queryFn: () => get<GalleryImage[]>('/website/gallery/'),
-})
+export const galleryQuery = queryOptions({ queryKey: ['public', 'gallery'], queryFn: () => get<GalleryImage[]>('/website/gallery/') })
 
 export interface GalleryCategory {
   id: number
@@ -211,25 +179,13 @@ export interface GalleryCategory {
 }
 
 /** Every gallery category from the admin, including ones with no photos yet. */
-export const galleryCategoriesQuery = queryOptions({
-  queryKey: ['public', 'gallery-categories'],
-  queryFn: () => get<GalleryCategory[]>('/website/gallery-categories/'),
-})
+export const galleryCategoriesQuery = queryOptions({ queryKey: ['public', 'gallery-categories'], queryFn: () => get<GalleryCategory[]>('/website/gallery-categories/') })
 
-export const testimonialsQuery = queryOptions({
-  queryKey: ['public', 'testimonials'],
-  queryFn: () => get<Testimonial[]>('/website/testimonials/'),
-})
+export const testimonialsQuery = queryOptions({ queryKey: ['public', 'testimonials'], queryFn: () => get<Testimonial[]>('/website/testimonials/') })
 
-export const faqsQuery = queryOptions({
-  queryKey: ['public', 'faqs'],
-  queryFn: () => get<Faq[]>('/website/faqs/'),
-})
+export const faqsQuery = queryOptions({ queryKey: ['public', 'faqs'], queryFn: () => get<Faq[]>('/website/faqs/') })
 
-export const estimatorQuery = queryOptions({
-  queryKey: ['public', 'estimator'],
-  queryFn: () => get<EstimatorOptions>('/website/estimator/'),
-})
+export const estimatorQuery = queryOptions({ queryKey: ['public', 'estimator'], queryFn: () => get<EstimatorOptions>('/website/estimator/') })
 
 export async function fetchEstimate(input: EstimateInput) {
   return (await publicApi.post<EstimateResult>('/website/estimate/', input)).data

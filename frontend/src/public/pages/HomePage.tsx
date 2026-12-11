@@ -3,7 +3,7 @@ import { ArrowRight, Calculator } from 'lucide-react'
 import { motion, type Variants } from 'motion/react'
 import { Link } from 'react-router-dom'
 
-import { galleryQuery, servicesQuery, settingsQuery, testimonialsQuery, type SiteSettings } from '../api'
+import { galleryQuery, servicesQuery, settingsQuery, testimonialsQuery } from '../api'
 import { EventTypesLine, LotusDivider } from '../components/Brand'
 import { ServicePanel, TestimonialCard } from '../components/Cards'
 import { useHeroNav } from '../components/HeroNav'
@@ -11,7 +11,7 @@ import { HowWeWork } from '../components/HowWeWork'
 import { heroImage, heroPosition } from '../components/PageHero'
 import { CountUp, Reveal } from '../components/Reveal'
 import { SectionHeading } from '../components/SectionHeading'
-import { pageTitle, serviceAreas } from '../head'
+import { pageTitle, siteDescription } from '../head'
 import { Seo } from '../Seo'
 
 const heroText: Variants = {
@@ -37,12 +37,7 @@ export default function HomePage() {
 
   return (
     <div className="bg-blush-light">
-      <Seo
-        title={title}
-        description={site?.seo_description || homeDescription(site)}
-        path="/"
-        image={site?.hero_image}
-      />
+      <Seo title={title} description={siteDescription(site)} path="/" image={site?.hero_image} />
 
       {/* Hero — the home banner photo, full width; the transparent navbar sits on top of it. */}
       <section className="relative isolate overflow-hidden bg-brand-900">
@@ -79,16 +74,12 @@ export default function HomePage() {
             </motion.h1>
             <motion.div custom={2} variants={heroText} initial="hidden" animate="show">
               <LotusDivider className="mt-12 [&>img]:h-5 [&>img]:opacity-100 [&>img]:saturate-100 [&>span]:h-[3px] [&>span]:w-24 [&>span]:rounded-full [&>span]:from-gold-300/50 [&>span]:to-gold-300 sm:[&>span]:w-32" />
-              {site?.hero_subtitle && <p className="mt-12 text-lg leading-8 whitespace-pre-line text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.7)]">{site.hero_subtitle}</p>}
+              {site?.hero_subtitle && (
+                <p className="mt-12 text-lg leading-8 whitespace-pre-line text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.7)]">{site.hero_subtitle}</p>
+              )}
               <EventTypesLine className="mt-8 justify-center font-bold text-white! [text-shadow:0_1px_3px_rgb(0_0_0/0.7)] [&_svg]:text-gold-300!" />
             </motion.div>
-            <motion.div
-              custom={3}
-              variants={heroText}
-              initial="hidden"
-              animate="show"
-              className="mt-9 flex flex-wrap justify-center gap-3"
-            >
+            <motion.div custom={3} variants={heroText} initial="hidden" animate="show" className="mt-9 flex flex-wrap justify-center gap-3">
               <Link
                 to="/estimate"
                 className="inline-flex min-h-12 items-center gap-2 rounded-full bg-brand-700 px-7 font-semibold text-white shadow-lg shadow-brand-700/20 transition hover:bg-brand-800"
@@ -143,11 +134,7 @@ export default function HomePage() {
               className="md:sticky"
               // The bottom margin offsets each panel's stopping step, so all three let go together
               // instead of the later ones sliding over the first.
-              style={{
-                top: `calc(6rem + ${i * 4.5}rem)`,
-                zIndex: i + 1,
-                marginBottom: `${(featuredServices.length - 1 - i) * 4.5}rem`,
-              }}
+              style={{ top: `calc(6rem + ${i * 4.5}rem)`, zIndex: i + 1, marginBottom: `${(featuredServices.length - 1 - i) * 4.5}rem` }}
             >
               <ServicePanel service={s} flip={i % 2 === 1} />
             </li>
@@ -227,9 +214,4 @@ export default function HomePage() {
   )
 }
 
-
 /** Google's summary for the home page when the admin hasn't written one. */
-function homeDescription(site: SiteSettings | undefined) {
-  const call = site?.phone ? ` Call ${site.phone} for a quote.` : ''
-  return `Wedding, reception, engagement and birthday stage decoration in ${serviceAreas(site).join(', ')} by Mitra Events.${call}`
-}

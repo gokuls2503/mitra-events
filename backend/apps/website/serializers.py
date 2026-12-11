@@ -88,6 +88,7 @@ class PublicServiceSerializer(ImageFieldsMixin, serializers.ModelSerializer):
             "is_featured",
             "seo_title",
             "seo_description",
+            "updated_at",
         ]
 
 

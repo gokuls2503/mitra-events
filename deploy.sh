@@ -225,6 +225,11 @@ server {
     location = /admin { try_files /spa.html =404; }
     location /admin/  { try_files /spa.html =404; }
 
+    # The admin shell and the not-found page are only served by the rules above/below, never at
+    # their own address — otherwise Google could index a blank page, and /404.html would answer 200.
+    location = /spa.html { internal; }
+    location = /404.html { internal; }
+
     # Prerendered public pages, else real 404 page
     location / {
         try_files \$uri \$uri/index.html =404;

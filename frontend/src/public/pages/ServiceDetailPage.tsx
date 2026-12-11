@@ -149,30 +149,14 @@ export default function ServiceDetailPage() {
             serviceType: service.category_label,
             areaServed: serviceAreas(site),
             provider: { '@id': `${SITE_URL}/#business` },
-            ...(service.starting_price && {
-              offers: {
-                '@type': 'Offer',
-                priceCurrency: 'INR',
-                price: service.starting_price,
-              },
-            }),
+            ...(service.starting_price && { offers: { '@type': 'Offer', priceCurrency: 'INR', price: service.starting_price } }),
           },
           {
             '@context': 'https://schema.org',
             '@type': 'BreadcrumbList',
             itemListElement: [
-              {
-                '@type': 'ListItem',
-                position: 1,
-                name: 'Home',
-                item: `${SITE_URL}/`,
-              },
-              {
-                '@type': 'ListItem',
-                position: 2,
-                name: 'Services',
-                item: `${SITE_URL}/services`,
-              },
+              { '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/` },
+              { '@type': 'ListItem', position: 2, name: 'Services', item: `${SITE_URL}/services` },
               { '@type': 'ListItem', position: 3, name: service.name },
             ],
           },
@@ -216,7 +200,7 @@ export default function ServiceDetailPage() {
               <ShareButton title={service.name} />
             </div>
 
-            <h1 className="mt-5 text-4xl leading-tight font-semibold text-brand-800 sm:text-5xl">{service.name}</h1>
+            <h1 className="mt-5 text-4xl leading-tight font-semibold text-brand-800 sm:text-5xl">{serviceTitle(service.name, site?.city || 'Coimbatore')}</h1>
             <p className="mt-3 text-lg text-stone-700">{service.short_description}</p>
             <Link to="/contact" className="mt-3 inline-flex items-center gap-1.5 self-start text-brand-600 underline-offset-4 hover:underline">
               <MapPin className="size-4 text-gold-600" /> Service nearby areas like Coimbatore, Sulur, Pollachi, Tirupur and so on..
@@ -412,14 +396,8 @@ interface Section {
 function ServiceSections({ service, related }: { service: Service; related: GalleryImage[] }) {
   const photos = [
     ...(service.cover_image ? [{ src: service.cover_image, alt: service.name }] : []),
-    ...service.images.map((p) => ({
-      src: p.image,
-      alt: p.caption || service.name,
-    })),
-    ...related.map((g) => ({
-      src: g.image,
-      alt: g.alt_text || g.caption || service.name,
-    })),
+    ...service.images.map((p) => ({ src: p.image, alt: p.caption || service.name })),
+    ...related.map((g) => ({ src: g.image, alt: g.alt_text || g.caption || service.name })),
   ]
   const description = service.description.split(/\n{2,}/).filter(Boolean)
 
@@ -440,14 +418,7 @@ function ServiceSections({ service, related }: { service: Service; related: Gall
       id: 'included',
       tab: "What's included",
       title: 'What this service has to offer',
-      body: (
-        <IconList
-          items={service.highlights.map((h) => ({
-            icon: keywordIcon(h, Check),
-            text: h,
-          }))}
-        />
-      ),
+      body: <IconList items={service.highlights.map((h) => ({ icon: keywordIcon(h, Check), text: h }))} />,
     },
     service.details.length > 0 && {
       id: 'details',
@@ -476,27 +447,13 @@ function ServiceSections({ service, related }: { service: Service; related: Gall
       id: 'booking',
       tab: 'Booking policies',
       title: 'Booking policies',
-      body: (
-        <IconList
-          items={service.policies.map((t) => ({
-            icon: pickIcon(t, POLICY_ICONS, ShieldCheck),
-            text: t,
-          }))}
-        />
-      ),
+      body: <IconList items={service.policies.map((t) => ({ icon: pickIcon(t, POLICY_ICONS, ShieldCheck), text: t }))} />,
     },
     service.payment_terms.length > 0 && {
       id: 'payment',
       tab: 'Payment policies',
       title: 'Payment policies',
-      body: (
-        <IconList
-          items={service.payment_terms.map((t) => ({
-            icon: pickIcon(t, PAYMENT_ICONS, IndianRupee),
-            text: t,
-          }))}
-        />
-      ),
+      body: <IconList items={service.payment_terms.map((t) => ({ icon: pickIcon(t, PAYMENT_ICONS, IndianRupee), text: t }))} />,
     },
     photos.length > 0 && {
       id: 'albums',
@@ -550,11 +507,7 @@ function ServiceSections({ service, related }: { service: Service; related: Gall
   useEffect(() => {
     const tab = tabBar.current?.querySelector<HTMLElement>(`[data-tab="${active}"]`)
     const bar = tabBar.current
-    if (tab && bar)
-      bar.scrollTo({
-        left: tab.offsetLeft - bar.clientWidth / 2 + tab.clientWidth / 2,
-        behavior: 'smooth',
-      })
+    if (tab && bar) bar.scrollTo({ left: tab.offsetLeft - bar.clientWidth / 2 + tab.clientWidth / 2, behavior: 'smooth' })
   }, [active])
 
   if (sections.length === 0) return null
@@ -696,18 +649,8 @@ function Album({ photos }: { photos: { src: string; alt: string }[] }) {
                 </button>
                 {photos.length > 1 &&
                   [
-                    {
-                      step: -1,
-                      Icon: ChevronLeft,
-                      label: 'Previous photo',
-                      side: 'left-3',
-                    },
-                    {
-                      step: 1,
-                      Icon: ChevronRight,
-                      label: 'Next photo',
-                      side: 'right-3',
-                    },
+                    { step: -1, Icon: ChevronLeft, label: 'Previous photo', side: 'left-3' },
+                    { step: 1, Icon: ChevronRight, label: 'Next photo', side: 'right-3' },
                   ].map(({ step, Icon, label, side }) => (
                     <button
                       key={label}
@@ -782,18 +725,8 @@ function ServiceSlideshow({ service }: { service: Service }) {
       {many && (
         <>
           {[
-            {
-              step: -1,
-              Icon: ChevronLeft,
-              label: 'Previous photo',
-              side: 'left-3',
-            },
-            {
-              step: 1,
-              Icon: ChevronRight,
-              label: 'Next photo',
-              side: 'right-3',
-            },
+            { step: -1, Icon: ChevronLeft, label: 'Previous photo', side: 'left-3' },
+            { step: 1, Icon: ChevronRight, label: 'Next photo', side: 'right-3' },
           ].map(({ step, Icon, label, side }) => (
             <button
               key={label}

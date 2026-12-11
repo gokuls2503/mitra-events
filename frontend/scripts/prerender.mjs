@@ -28,25 +28,30 @@ await fs.writeFile(path.join(dist, 'spa.html'), template)
 const { render, setPublicApiBase, STATIC_ROUTES } = await import(path.join(root, 'dist-ssr/entry-server.js'))
 setPublicApiBase(API)
 
-let slugs = []
+let services = []
 try {
   const res = await fetch(`${API}/website/services/`)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  slugs = (await res.json()).map((s) => s.slug)
+  services = await res.json()
 } catch (err) {
   console.error(`\n✗ Could not reach the API at ${API} (${err.message}).`)
   console.error('  Start Django first, or set PRERENDER_API_URL.\n')
   process.exit(1)
 }
 
-const routes = [...STATIC_ROUTES, ...slugs.map((s) => `/services/${s}`)]
+const routes = [...STATIC_ROUTES, ...services.map((s) => `/services/${s.slug}`)]
+// Google only trusts <lastmod> when it is the real date the content changed, so it is given
+// for service pages (from the admin's last save) and left out where no such date exists.
+const lastmod = Object.fromEntries(services.filter((s) => s.updated_at).map((s) => [`/services/${s.slug}`, s.updated_at.slice(0, 10)]))
 
 function page({ html, head, state }) {
   const json = JSON.stringify(state).replace(/</g, '\\u003c')
-  return template
-    .replace(/<!--head:start-->[\s\S]*<!--head:end-->/, head)
-    // A JSON data block, not a script: it never runs, so the CSP can forbid inline scripts.
-    .replace('<div id="root"></div>', `<div id="root">${html}</div>\n    <script type="application/json" id="rq-state">${json}</script>`)
+  return (
+    template
+      .replace(/<!--head:start-->[\s\S]*<!--head:end-->/, head)
+      // A JSON data block, not a script: it never runs, so the CSP can forbid inline scripts.
+      .replace('<div id="root"></div>', `<div id="root">${html}</div>\n    <script type="application/json" id="rq-state">${json}</script>`)
+  )
 }
 
 for (const route of routes) {
@@ -65,16 +70,12 @@ for (const route of routes) {
 await fs.writeFile(path.join(dist, '404.html'), page(await render('/__not-found__')))
 console.log('✓ 404.html')
 
-const today = new Date().toISOString().slice(0, 10)
 const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${routes.map((r) => `  <url><loc>${SITE_URL}${r}</loc><lastmod>${today}</lastmod></url>`).join('\n')}
+${routes.map((r) => `  <url><loc>${SITE_URL}${r}</loc>${lastmod[r] ? `<lastmod>${lastmod[r]}</lastmod>` : ''}</url>`).join('\n')}
 </urlset>
 `
 await fs.writeFile(path.join(dist, 'sitemap.xml'), sitemap)
-await fs.writeFile(
-  path.join(dist, 'robots.txt'),
-  `User-agent: *\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`,
-)
+await fs.writeFile(path.join(dist, 'robots.txt'), `User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /django-admin/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`)
 console.log(`✓ sitemap.xml (${routes.length} URLs), robots.txt`)
 if (!SITE_URL) console.warn('⚠ VITE_SITE_URL is not set — canonical URLs and sitemap entries are relative.')

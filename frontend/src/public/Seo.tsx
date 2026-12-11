@@ -20,9 +20,11 @@ export function Seo(props: HeadData) {
     setMeta('name', 'robots', noindex ? 'noindex' : 'index,follow')
     setMeta('property', 'og:title', title)
     setMeta('property', 'og:description', description)
-    setMeta('property', 'og:url', `${SITE_URL}${path}`)
+    if (noindex) document.head.querySelector('meta[property="og:url"]')?.remove()
+    else setMeta('property', 'og:url', `${SITE_URL}${path}`)
     setMeta('property', 'og:image', absolute(image || site?.hero_image || DEFAULT_SHARE_IMAGE) ?? '')
-    setLink('canonical', `${SITE_URL}${path}`)
+    if (noindex) document.head.querySelector('link[rel="canonical"]')?.remove()
+    else setLink('canonical', `${SITE_URL}${path}`)
     let script = document.getElementById('site-jsonld')
     if (!script) {
       script = document.createElement('script')

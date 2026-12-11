@@ -106,12 +106,7 @@ export function PublicLayout() {
                       {({ isActive }) => (
                         <>
                           {item.label}
-                          {isActive && (
-                            <motion.span
-                              layoutId="nav-underline"
-                              className="absolute inset-x-3 -bottom-0.5 h-0.5 rounded bg-gold-500"
-                            />
-                          )}
+                          {isActive && <motion.span layoutId="nav-underline" className="absolute inset-x-3 -bottom-0.5 h-0.5 rounded bg-gold-500" />}
                         </>
                       )}
                     </NavLink>
@@ -151,9 +146,7 @@ export function PublicLayout() {
                       <NavLink
                         to={item.to}
                         end={item.to === '/'}
-                        className={({ isActive }) =>
-                          clsx('block rounded-lg px-3 py-2.5 font-medium', isActive ? 'bg-brand-50 text-brand-800' : 'text-stone-700')
-                        }
+                        className={({ isActive }) => clsx('block rounded-lg px-3 py-2.5 font-medium', isActive ? 'bg-brand-50 text-brand-800' : 'text-stone-700')}
                       >
                         {item.label}
                       </NavLink>
@@ -246,7 +239,7 @@ function Footer() {
         <div>
           <h2 className={heading}>Services</h2>
           <ul className="mt-3 text-sm">
-            {services?.slice(0, 7).map((s) => (
+            {services?.map((s) => (
               <li key={s.slug}>
                 <Link to={`/services/${s.slug}`} className={link}>
                   {s.name}
