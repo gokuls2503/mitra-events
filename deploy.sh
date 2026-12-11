@@ -230,6 +230,10 @@ server {
     location = /spa.html { internal; }
     location = /404.html { internal; }
 
+    # Old service addresses, renamed by website migration 0020 — permanent redirects keep Google's ranking and shared links.
+    location ~ ^/services/wedding/?\$ { return 301 https://${DOMAIN}/services/wedding-decoration; }
+    location ~ ^/services/housewarminggriha-pravesham/?\$ { return 301 https://${DOMAIN}/services/housewarming-griha-pravesham; }
+
     # Prerendered public pages, else real 404 page
     location / {
         try_files \$uri \$uri/index.html =404;
