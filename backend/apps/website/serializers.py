@@ -110,12 +110,36 @@ class PublicPackageSerializer(serializers.ModelSerializer):
         ]
 
 
-# Names phones and cameras give photos, e.g. "IMG_2041", "WhatsApp Image 2026-11-05 at 12.55.54", "20230708_104512".
-CAMERA_FILE_NAME = re.compile(r"^(img|dsc|dcim|pxl|vid|mvimg|whatsapp image|screenshot|photo|image)(?=[\W_\d]|$)|^[\d\W_]+$", re.IGNORECASE)
+# Names phones, cameras and drones give photos, e.g. "IMG_2041", "DJI_20261024_114509_293", "WhatsApp Image 2026-11-05 at 12.55.54", "20230708_104512".
+CAMERA_FILE_NAME = re.compile(r"^(img|dsc|dcim|pxl|vid|mvimg|dji|gopr|whatsapp image|screenshot|photo|image)(?=[\W_\d]|$)|^[\d\W_]+$", re.IGNORECASE)
 
 
 def is_camera_file_name(text: str) -> bool:
     return bool(CAMERA_FILE_NAME.match(text.strip()))
+
+
+def generated_alt_text(category: str, city: str) -> str:
+    """Image description for a photo without one, e.g. "Wedding decoration in Coimbatore by Mitra Events".
+    A trailing number in the folder name ("Wedding 1") is left out."""
+    kind = re.sub(r"\s*\d+$", "", category or "").strip() or "Event"
+    what = kind if re.search(r"decor|stage|event", kind, re.I) else f"{kind} decoration"
+    return f"{what} in {city or 'Coimbatore'} by Mitra Events"
+
+
+class PublicGalleryListSerializer(serializers.ListSerializer):
+    """Photos sharing a generated description are numbered ("…, photo 2") so each one is unique for Google Images."""
+
+    def to_representation(self, data):
+        rows = super().to_representation(data)
+        same: dict[str, list] = {}
+        for row in rows:
+            if row.pop("_generated_alt", False):
+                same.setdefault(row["alt_text"], []).append(row)
+        for group in same.values():
+            if len(group) > 1:
+                for n, row in enumerate(group, 1):
+                    row["alt_text"] = f"{row['alt_text']}, photo {n}"
+        return rows
 
 
 class PublicGallerySerializer(ImageFieldsMixin, serializers.ModelSerializer):
@@ -125,6 +149,7 @@ class PublicGallerySerializer(ImageFieldsMixin, serializers.ModelSerializer):
     class Meta:
         model = GalleryImage
         fields = ["id", "image", "category", "category_label", "gallery_category", "gallery_category_name", "caption", "alt_text", "is_featured"]
+        list_serializer_class = PublicGalleryListSerializer
 
     def to_representation(self, instance):
         # Photos are named after their file on upload; visitors and Google get a real description instead.
@@ -132,8 +157,9 @@ class PublicGallerySerializer(ImageFieldsMixin, serializers.ModelSerializer):
         if is_camera_file_name(data["caption"]):
             data["caption"] = ""
         if not data["alt_text"] or is_camera_file_name(data["alt_text"]):
-            kind = data["gallery_category_name"] or data["category_label"] or "Event"
-            data["alt_text"] = f"{kind} decoration by Mitra Events"
+            data["alt_text"] = generated_alt_text(data["gallery_category_name"] or data["category_label"], self.context.get("city", ""))
+            if isinstance(self.parent, PublicGalleryListSerializer):
+                data["_generated_alt"] = True  # numbered, then removed, by the list
         return data
 
 

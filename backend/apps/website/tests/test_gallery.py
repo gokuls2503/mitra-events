@@ -132,12 +132,37 @@ class TestPublic:
         row = APIClient().get("/api/v1/website/gallery/").data[0]
         assert row["gallery_category_name"] == "Wedding" and row["category"] == "WEDDING"
 
-    @pytest.mark.parametrize("name", ["IMG_2041", "IMG-20210713-WA0073", "WhatsApp Image 2026-11-05 at 12.55.54", "20230708_104512", "DSC0012 (1)"])
+    @pytest.mark.parametrize("name", ["IMG_2041", "IMG-20210713-WA0073", "WhatsApp Image 2026-11-05 at 12.55.54", "20230708_104512", "DSC0012 (1)", "DJI_20261024_114509_293", "DJI_20261024_114525_731_pano"])
     def test_camera_file_names_are_not_shown(self, name):
         wedding = GalleryCategory.objects.get(name="Wedding")
         GalleryImage.objects.create(image=jpeg(), category=EventType.WEDDING, gallery_category=wedding, caption=name, alt_text=name)
         row = APIClient().get("/api/v1/website/gallery/").data[0]
-        assert row["caption"] == "" and row["alt_text"] == "Wedding decoration by Mitra Events"
+        assert row["caption"] == "" and row["alt_text"] == "Wedding decoration in Coimbatore by Mitra Events"
+        assert "_generated_alt" not in row
+
+    def test_generated_descriptions_are_unique_and_drop_folder_numbers(self):
+        folder = GalleryCategory.objects.create(name="Wedding 1")
+        stage = GalleryCategory.objects.create(name="Reception stage")
+        for _ in range(3):
+            GalleryImage.objects.create(image=jpeg(), category=EventType.WEDDING, gallery_category=folder)
+        GalleryImage.objects.create(image=jpeg(), category=EventType.WEDDING, gallery_category=folder, alt_text="Gold mandap with lotus backdrop")
+        GalleryImage.objects.create(image=jpeg(), category=EventType.RECEPTION, gallery_category=stage)
+        alts = [r["alt_text"] for r in APIClient().get("/api/v1/website/gallery/").data]
+        numbered = sorted(a for a in alts if a.startswith("Wedding decoration in Coimbatore by Mitra Events, photo "))
+        assert len(numbered) == 3 and len(set(numbered)) == 3
+        assert "Gold mandap with lotus backdrop" in alts  # written in the admin: kept as is
+        assert "Reception stage in Coimbatore by Mitra Events" in alts  # one photo: no number, no "decoration decoration"
+        assert len(set(alts)) == len(alts)
+
+    def test_generated_description_uses_the_site_town(self):
+        from apps.website.models import SiteSettings
+
+        site = SiteSettings.load()
+        site.city = "Pollachi"
+        site.save()
+        wedding = GalleryCategory.objects.get(name="Wedding")
+        GalleryImage.objects.create(image=jpeg(), category=EventType.WEDDING, gallery_category=wedding)
+        assert APIClient().get("/api/v1/website/gallery/").data[0]["alt_text"] == "Wedding decoration in Pollachi by Mitra Events"
 
     def test_real_captions_are_kept(self):
         wedding = GalleryCategory.objects.get(name="Wedding")

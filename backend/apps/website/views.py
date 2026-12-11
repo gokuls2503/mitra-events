@@ -71,6 +71,10 @@ class PublicGalleryViewSet(PublicMixin, mixins.ListModelMixin, viewsets.GenericV
     serializer_class = s.PublicGallerySerializer
     filterset_fields = ["category", "gallery_category", "is_featured"]
 
+    def get_serializer_context(self):
+        # The town goes into generated image descriptions; read once, not per photo.
+        return {**super().get_serializer_context(), "city": SiteSettings.load().city}
+
 
 class PublicGalleryCategoryViewSet(PublicMixin, mixins.ListModelMixin, viewsets.GenericViewSet):
     """Every admin category, including empty ones, so the website can show "Photos coming soon"."""
