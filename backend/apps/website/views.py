@@ -12,6 +12,7 @@ from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.models import Role
+from apps.core.images import delete_variants
 from apps.core.permissions import RoleAccess
 from apps.crm.models import Lead
 from apps.crm.services import receive_enquiry
@@ -235,6 +236,7 @@ class CmsGalleryViewSet(CmsMixin, viewsets.ModelViewSet):
     filterset_fields = ["category", "gallery_category", "is_published", "is_featured"]
 
     def perform_destroy(self, instance):
+        delete_variants(instance.image.storage, instance.image.name)
         instance.image.delete(save=False)
         instance.delete()
 

@@ -2,13 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { ImageIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 
 import { galleryCategoriesQuery, galleryQuery, settingsQuery, type GalleryImage } from '../api'
 import { Lightbox } from '../components/Lightbox'
 import { heroImage, heroPosition, PageHero } from '../components/PageHero'
 import { Reveal } from '../components/Reveal'
-import { pageTitle } from '../head'
+import { pageTitle, serviceAreas } from '../head'
 import { Seo } from '../Seo'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 /**
  * Every category from the admin, each with only its featured photos. Categories with none
@@ -22,14 +24,7 @@ export default function GalleryPage() {
   const [open, setOpen] = useState<number | null>(null)
   const title = pageTitle('Gallery', site)
 
-  const sections = useMemo(
-    () =>
-      categories.map((c) => ({
-        ...c,
-        photos: images.filter((i) => i.is_featured && i.gallery_category === c.id),
-      })),
-    [categories, images],
-  )
+  const sections = useMemo(() => categories.map((c) => ({ ...c, photos: images.filter((i) => i.is_featured && i.gallery_category === c.id) })), [categories, images])
   const shownSections = filter === 'ALL' ? sections : sections.filter((s) => s.id === filter)
   // One list for the lightbox, so next/previous moves through everything on screen.
   const shownPhotos: GalleryImage[] = shownSections.flatMap((s) => s.photos)
@@ -46,10 +41,19 @@ export default function GalleryPage() {
         eyebrow="Gallery"
         title="Our work"
         intro="A glimpse of celebrations we've had the joy of decorating."
-        image={heroImage(site, 'gallery')} position={heroPosition(site, 'gallery')}
+        image={heroImage(site, 'gallery')}
+        position={heroPosition(site, 'gallery')}
       />
 
       <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
+        <p className="mx-auto mb-10 max-w-3xl text-center text-lg leading-relaxed text-stone-600">
+          Wedding mandapams, reception stages, engagement and birthday setups, baby showers, housewarmings and corporate events: every photo here is decor we designed and
+          set up ourselves for families and businesses across {serviceAreas(site).join(', ')}. Like a look?{' '}
+          <Link to="/contact" className="font-semibold text-brand-700 underline-offset-4 hover:underline">
+            Send us the photo
+          </Link>{' '}
+          and we'll recreate it for your theme and budget.
+        </p>
         {categories.length > 1 && (
           <div role="tablist" aria-label="Filter by category" className="mb-10 flex flex-wrap justify-center gap-2">
             {[{ id: 'ALL' as const, name: 'All' }, ...categories].map((c) => (
@@ -87,6 +91,8 @@ export default function GalleryPage() {
                         >
                           <img
                             src={img.image}
+                            srcSet={photoSrcSet(img.image)}
+                            sizes={PHOTO_SIZES.gallery}
                             alt={img.alt_text || img.caption}
                             loading="lazy"
                             decoding="async"

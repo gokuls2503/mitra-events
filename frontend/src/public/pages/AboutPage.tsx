@@ -10,6 +10,7 @@ import { CountUp, Reveal } from '../components/Reveal'
 import { SectionHeading } from '../components/SectionHeading'
 import { pageTitle } from '../head'
 import { Seo } from '../Seo'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 const VALUES = [
   { icon: Heart, title: 'Personal', text: 'Every design starts with your story, family traditions and taste.' },
@@ -30,11 +31,7 @@ const SLIDES = [
     title: 'Planned down to the last chair',
     text: 'Seating, lighting and stage set out to plan, so the hall is ready long before guests arrive.',
   },
-  {
-    image: '/images/about/stage-evening.jpg',
-    title: 'Lit for the evening',
-    text: 'Warm lighting that brings out every flower and photographs beautifully after dark.',
-  },
+  { image: '/images/about/stage-evening.jpg', title: 'Lit for the evening', text: 'Warm lighting that brings out every flower and photographs beautifully after dark.' },
   {
     image: '/images/about/reception-drapes.jpg',
     title: 'Receptions to remember',
@@ -147,6 +144,8 @@ function AboutCarousel() {
         <motion.img
           key={slide.image}
           src={slide.image}
+          srcSet={photoSrcSet(slide.image)}
+          sizes={PHOTO_SIZES.half}
           alt={slide.title}
           initial={{ opacity: 0, scale: 1.04 }}
           animate={{ opacity: 1, scale: 1 }}

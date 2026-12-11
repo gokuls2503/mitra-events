@@ -92,3 +92,57 @@ def clean_bill(file):
     out = io.BytesIO()
     img.save(out, "JPEG", quality=95, **({"icc_profile": icc} if icc else {}))
     return ContentFile(out.getvalue(), name=f"{Path(file.name).stem or 'bill'}.jpg")
+
+
+# --- Smaller copies for the public website ----------------------------------------------------
+# Next to every website photo "x.jpg" sit "x.jpg.w640.webp", "x.jpg.w1280.webp" and "x.jpg.w1920.webp".
+# Pages list them in srcset so phones download a ~60 KB copy instead of the 600 KB original.
+# nginx falls back to the original if a copy is ever missing (deploy.sh), so a page never shows a broken photo.
+
+VARIANT_WIDTHS = (640, 1280, 1920)
+VARIANT_QUALITY = 80
+
+
+def variant_name(name: str, width: int) -> str:
+    return f"{name}.w{width}.webp"
+
+
+def has_variants(storage, name: str) -> bool:
+    return all(storage.exists(variant_name(name, w)) for w in VARIANT_WIDTHS)
+
+
+def make_variants(storage, name: str) -> None:
+    """Write the WebP copies of a stored photo, replacing any old ones."""
+    with storage.open(name) as stored:
+        img = Image.open(stored)
+        img.load()
+    icc = img.info.get("icc_profile")
+    img = ImageOps.exif_transpose(img)
+    img = img.convert("RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB")
+    for width in VARIANT_WIDTHS:
+        copy = img.copy()
+        copy.thumbnail((width, width * 4), Image.Resampling.LANCZOS)  # by width; never enlarged
+        out = io.BytesIO()
+        copy.save(out, "WEBP", quality=VARIANT_QUALITY, method=6, **({"icc_profile": icc} if icc else {}))
+        target = variant_name(name, width)
+        if storage.exists(target):
+            storage.delete(target)
+        storage.save(target, ContentFile(out.getvalue()))
+
+
+def delete_variants(storage, name: str) -> None:
+    for width in VARIANT_WIDTHS:
+        target = variant_name(name, width)
+        if storage.exists(target):
+            storage.delete(target)
+
+
+def ensure_variants(field_file) -> bool:
+    """Make the copies for an image field's file if they're missing. Returns True when made."""
+    if not field_file or not field_file.name:
+        return False
+    storage, name = field_file.storage, field_file.name
+    if has_variants(storage, name) or not storage.exists(name):
+        return False
+    make_variants(storage, name)
+    return True

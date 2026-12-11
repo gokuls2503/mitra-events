@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef } from 'react'
 
 import type { GalleryImage } from '../api'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 interface Props {
   images: GalleryImage[]
@@ -34,19 +35,10 @@ export function Lightbox({ images, index, onChange }: Props) {
   const img = open ? images[index!] : null
 
   return (
-    <dialog
-      ref={ref}
-      onClose={() => onChange(null)}
-      aria-label="Image viewer"
-      className="m-0 h-full max-h-none w-full max-w-none bg-black/90 p-0 backdrop:bg-black/80"
-    >
+    <dialog ref={ref} onClose={() => onChange(null)} aria-label="Image viewer" className="m-0 h-full max-h-none w-full max-w-none bg-black/90 p-0 backdrop:bg-black/80">
       {img && (
         <div className="relative flex h-full flex-col items-center justify-center p-4 sm:p-12">
-          <button
-            onClick={() => onChange(null)}
-            aria-label="Close"
-            className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
-          >
+          <button onClick={() => onChange(null)} aria-label="Close" className="absolute top-4 right-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20">
             <X className="size-6" />
           </button>
           {images.length > 1 && (
@@ -71,6 +63,8 @@ export function Lightbox({ images, index, onChange }: Props) {
             <motion.img
               key={img.id}
               src={img.image}
+              srcSet={photoSrcSet(img.image)}
+              sizes={PHOTO_SIZES.full}
               alt={img.alt_text || img.caption}
               initial={{ opacity: 0, scale: 0.97 }}
               animate={{ opacity: 1, scale: 1 }}

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import type { SiteSettings } from '../api'
 import { LotusDivider } from './Brand'
 import { useHeroNav } from './HeroNav'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 interface Props {
   eyebrow: string
@@ -49,7 +50,15 @@ export function PageHero({ eyebrow, title, accent, intro, image, position }: Pro
   return (
     <section className="relative isolate overflow-hidden border-b border-gold-200 bg-brand-900">
       {image && (
-        <img src={image} alt="" fetchPriority="high" style={{ objectPosition: position }} className="absolute inset-0 -z-20 size-full object-cover" />
+        <img
+          src={image}
+          srcSet={photoSrcSet(image)}
+          sizes={PHOTO_SIZES.full}
+          alt=""
+          fetchPriority="high"
+          style={{ objectPosition: position }}
+          className="absolute inset-0 -z-20 size-full object-cover"
+        />
       )}
       {/* A light dark shade keeps the photo clear and the white text readable. */}
       <div className="absolute inset-0 -z-10 bg-linear-to-b from-black/55 via-black/40 to-black/55" />
@@ -68,6 +77,7 @@ export function PageHero({ eyebrow, title, accent, intro, image, position }: Pro
           className="mt-3 text-5xl leading-tight font-bold text-white drop-shadow-lg sm:text-6xl"
         >
           {title}
+          {accent && ' '}
           {accent && <span className="mt-1 block font-script text-6xl font-normal text-gold-300 sm:text-7xl">{accent}</span>}
         </motion.h1>
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }}>

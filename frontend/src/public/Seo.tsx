@@ -23,6 +23,7 @@ export function Seo(props: HeadData) {
     if (noindex) document.head.querySelector('meta[property="og:url"]')?.remove()
     else setMeta('property', 'og:url', `${SITE_URL}${path}`)
     setMeta('property', 'og:image', absolute(image || site?.hero_image || DEFAULT_SHARE_IMAGE) ?? '')
+    setMeta('property', 'og:image:alt', title)
     if (noindex) document.head.querySelector('link[rel="canonical"]')?.remove()
     else setLink('canonical', `${SITE_URL}${path}`)
     let script = document.getElementById('site-jsonld')

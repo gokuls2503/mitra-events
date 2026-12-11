@@ -98,6 +98,8 @@ sudo -u "$APP_USER" bash -c "
   mkdir -p media
   # Stamps gallery photos missing the watermark or logo; originals go to gallery_originals/. A bad photo mustn't stop the deploy.
   .venv/bin/python manage.py watermark_gallery || echo 'WARNING: watermark_gallery failed, some photos may be unstamped'
+  # Smaller WebP copies for phones (only photos missing them). nginx falls back to the original, so a failure is harmless.
+  .venv/bin/python manage.py make_photo_variants || echo 'WARNING: make_photo_variants failed, originals will be served'
 "
 
 cat > /etc/systemd/system/mitra-backend.service <<UNIT
@@ -212,6 +214,8 @@ server {
 
     location /static/ { alias ${BACKEND}/staticfiles/; expires 30d; access_log off; }
     location /media/  { alias ${BACKEND}/media/;       expires 7d;  access_log off; }
+    # Smaller WebP copies of website photos ("x.jpg.w640.webp"); if one is ever missing, the original is sent instead.
+    location ~ ^/media/(.+)\.w[0-9]+\.webp\$ { root ${BACKEND}; expires 7d; access_log off; try_files \$uri /media/\$1 =404; }
 
     # Hashed Vite bundles (an add_header here replaces the server's, so the headers are included again)
     location /assets/ {

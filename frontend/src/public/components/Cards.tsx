@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { formatINR } from '@/shared/format'
 
 import type { Package, Service, Testimonial } from '../api'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 export function ServiceCard({ service }: { service: Service }) {
   return (
@@ -17,6 +18,8 @@ export function ServiceCard({ service }: { service: Service }) {
         {service.cover_image && (
           <img
             src={service.cover_image}
+            srcSet={photoSrcSet(service.cover_image)}
+            sizes={PHOTO_SIZES.card}
             alt={service.name}
             loading="lazy"
             decoding="async"
@@ -88,6 +91,8 @@ export function ServicePanel({ service, flip, compact, slideIn }: ServicePanelPr
         {service.cover_image && (
           <img
             src={service.cover_image}
+            srcSet={photoSrcSet(service.cover_image)}
+            sizes={PHOTO_SIZES.half}
             alt={service.name}
             loading="lazy"
             decoding="async"
@@ -103,9 +108,7 @@ export function ServicePanel({ service, flip, compact, slideIn }: ServicePanelPr
         className={clsx('flex flex-col justify-center', compact ? 'p-6 sm:p-8' : 'p-7 sm:p-10 lg:p-14')}
       >
         <p className="text-xs font-semibold tracking-widest text-gold-600 uppercase">{service.category_label}</p>
-        <h3 className={clsx('mt-2 font-semibold text-brand-800', compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl')}>
-          {service.name}
-        </h3>
+        <h3 className={clsx('mt-2 font-semibold text-brand-800', compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl')}>{service.name}</h3>
         <p className={clsx('text-stone-600', compact ? 'mt-3 text-sm' : 'mt-4')}>{service.short_description}</p>
         {service.highlights.length > 0 && (
           <ul className={clsx('space-y-2 text-sm text-stone-700', compact ? 'mt-4' : 'mt-5')}>
@@ -148,17 +151,11 @@ export function PackageCard({ pkg }: { pkg: Package }) {
           Most popular
         </span>
       )}
-      <p className="font-caps text-xs font-semibold tracking-[0.2em] text-gold-700 uppercase">
-        {pkg.event_type_label || 'Package'}
-      </p>
+      <p className="font-caps text-xs font-semibold tracking-[0.2em] text-gold-700 uppercase">{pkg.event_type_label || 'Package'}</p>
       <h3 className="mt-1 text-3xl font-semibold text-brand-800">{pkg.name}</h3>
       {pkg.tagline && <p className="mt-1 text-sm text-stone-600">{pkg.tagline}</p>}
       <p className="mt-5">
-        {pkg.price_note && (
-          <span className="block text-xs text-stone-500 uppercase">
-            {pkg.price_note}
-          </span>
-        )}
+        {pkg.price_note && <span className="block text-xs text-stone-500 uppercase">{pkg.price_note}</span>}
         <span className="font-display text-4xl font-semibold text-brand-800">{formatINR(pkg.price)}</span>
       </p>
       <ul className="mt-6 flex-1 space-y-2 text-sm">
@@ -199,15 +196,13 @@ export function TestimonialCard({ t }: { t: Testimonial }) {
       <blockquote className="mt-3 flex-1 text-stone-700">“{t.quote}”</blockquote>
       <figcaption className="mt-5 flex items-center gap-3">
         {t.photo ? (
-          <img src={t.photo} alt="" className="size-11 rounded-full object-cover" loading="lazy" />
+          <img src={t.photo} srcSet={photoSrcSet(t.photo)} sizes={PHOTO_SIZES.avatar} alt="" className="size-11 rounded-full object-cover" loading="lazy" />
         ) : (
           <span className="grid size-11 place-items-center rounded-full bg-brand-100 font-semibold text-brand-700">{initials}</span>
         )}
         <span>
           <span className="block font-semibold text-brand-800">{t.client_name}</span>
-          <span className="block text-xs text-stone-500">
-            {[t.event_type_label, t.event_location].filter(Boolean).join(' · ')}
-          </span>
+          <span className="block text-xs text-stone-500">{[t.event_type_label, t.event_location].filter(Boolean).join(' · ')}</span>
         </span>
       </figcaption>
     </figure>

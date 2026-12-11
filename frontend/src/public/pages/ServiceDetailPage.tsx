@@ -63,6 +63,7 @@ import { Reveal } from '../components/Reveal'
 import { SITE_URL, pageTitle, serviceAreas } from '../head'
 import { Seo } from '../Seo'
 import NotFoundPage from './NotFoundPage'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 const SLIDE_SECONDS = 5
 
@@ -114,6 +115,15 @@ const PAYMENT_ICONS: [RegExp, LucideIcon][] = [
   [/valid|days/i, Clock],
 ]
 
+/** Google's snippet when the admin hasn't written an SEO description: the short description plus where
+ *  and how to book, kept within the ~160 characters Google shows (the phone is dropped first if too long). */
+function serviceDescription(service: Service, site: SiteSettings | undefined) {
+  const base = service.short_description.trim().replace(/[.!]?$/, '.')
+  const where = `Decor by Mitra Events in ${serviceAreas(site).join(', ')}.`
+  const call = site?.phone ? ` Call ${site.phone} for a quote.` : ''
+  return [`${base} ${where}${call}`, `${base} ${where}`].find((d) => d.length <= 160) ?? base
+}
+
 /** Google title when the admin hasn't set one, e.g. "Wedding Decoration in Coimbatore". */
 function serviceTitle(name: string, city: string) {
   const what = /decor|stage|event/i.test(name) ? name : `${name} Decoration`
@@ -137,7 +147,7 @@ export default function ServiceDetailPage() {
     <>
       <Seo
         title={title}
-        description={service.seo_description || service.short_description}
+        description={service.seo_description || serviceDescription(service, site)}
         path={`/services/${service.slug}`}
         image={service.cover_image ?? service.images[0]?.image}
         jsonLd={[
@@ -608,7 +618,14 @@ function Album({ photos }: { photos: { src: string; alt: string }[] }) {
         {photos.map((p, i) => (
           <li key={`${p.src}-${i}`}>
             <button type="button" onClick={() => setOpen(i)} className="group block w-full overflow-hidden rounded-xl" aria-label={`Open photo ${i + 1}`}>
-              <img src={p.src} alt={p.alt} loading="lazy" className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105" />
+              <img
+                src={p.src}
+                srcSet={photoSrcSet(p.src)}
+                sizes={PHOTO_SIZES.grid}
+                alt={p.alt}
+                loading="lazy"
+                className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105"
+              />
             </button>
           </li>
         ))}
@@ -635,7 +652,14 @@ function Album({ photos }: { photos: { src: string; alt: string }[] }) {
                   if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1)
                 }}
               >
-                <img src={photos[open].src} alt={photos[open].alt} onClick={(e) => e.stopPropagation()} className="max-h-[85vh] max-w-full rounded-lg object-contain" />
+                <img
+                  src={photos[open].src}
+                  srcSet={photoSrcSet(photos[open].src)}
+                  sizes={PHOTO_SIZES.full}
+                  alt={photos[open].alt}
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-h-[85vh] max-w-full rounded-lg object-contain"
+                />
                 <p className="absolute bottom-5 text-sm text-white/80">
                   {open + 1} / {photos.length}
                 </p>
@@ -712,6 +736,8 @@ function ServiceSlideshow({ service }: { service: Service }) {
         <motion.img
           key={photo.src}
           src={photo.src}
+          srcSet={photoSrcSet(photo.src)}
+          sizes={PHOTO_SIZES.half}
           alt={photo.caption || `${service.name} by Mitra Events — photo ${index + 1}`}
           fetchPriority={index === 0 ? 'high' : undefined}
           initial={{ opacity: 0, scale: 1.04 }}

@@ -82,11 +82,13 @@ export function renderHeadTags(head: HeadData, site: SiteSettings | undefined): 
     // A page kept out of search (the 404) has no address of its own to point at.
     head.noindex ? '' : `<link rel="canonical" href="${escapeHtml(url)}" />`,
     `<meta property="og:type" content="website" />`,
+    `<meta property="og:locale" content="en_IN" />`,
     `<meta property="og:site_name" content="${escapeHtml(site?.business_name ?? 'Mitra Events')}" />`,
     `<meta property="og:title" content="${escapeHtml(head.title)}" />`,
     `<meta property="og:description" content="${escapeHtml(head.description)}" />`,
     head.noindex ? '' : `<meta property="og:url" content="${escapeHtml(url)}" />`,
     image ? `<meta property="og:image" content="${escapeHtml(image)}" />` : '',
+    image ? `<meta property="og:image:alt" content="${escapeHtml(head.title)}" />` : '',
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<script type="application/ld+json" id="site-jsonld">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>`,
   ]
@@ -124,5 +126,8 @@ export function localBusinessJsonLd(site: SiteSettings) {
 /** Builds a page title like "Packages | Mitra Events Management". */
 export function pageTitle(page: string | null, site: SiteSettings | undefined) {
   const brand = site?.business_name ?? 'Mitra Events Management'
-  return page ? `${page} | ${brand}` : `${brand} | Event Decorations in ${site?.city ?? 'Coimbatore'}`
+  if (!page) return `${brand} | Event Decorations in ${site?.city ?? 'Coimbatore'}`
+  // Google shows about 60 characters; past that the short name keeps the brand visible.
+  const full = `${page} | ${brand}`
+  return full.length > 60 ? `${page} | Mitra Events` : full
 }

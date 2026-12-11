@@ -13,6 +13,7 @@ import { CountUp, Reveal } from '../components/Reveal'
 import { SectionHeading } from '../components/SectionHeading'
 import { pageTitle, siteDescription } from '../head'
 import { Seo } from '../Seo'
+import { PHOTO_SIZES, photoSrcSet } from '../photos'
 
 const heroText: Variants = {
   hidden: { opacity: 0, y: 30 },
@@ -45,6 +46,8 @@ export default function HomePage() {
         {site && (
           <img
             src={heroImage(site, 'home')}
+            srcSet={photoSrcSet(heroImage(site, 'home'))}
+            sizes={PHOTO_SIZES.full}
             alt=""
             fetchPriority="high"
             style={{ objectPosition: heroPosition(site, 'home') }}
@@ -161,6 +164,8 @@ export default function HomePage() {
                 <Link to="/gallery" className="group block aspect-[4/5] overflow-hidden rounded-2xl">
                   <img
                     src={g.image}
+                    srcSet={photoSrcSet(g.image)}
+                    sizes={PHOTO_SIZES.third}
                     alt={g.alt_text || g.caption}
                     loading="lazy"
                     decoding="async"

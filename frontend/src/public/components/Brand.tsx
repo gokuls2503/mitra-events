@@ -2,18 +2,12 @@ import clsx from 'clsx'
 import { Building2, Wine } from 'lucide-react'
 
 /**
- * The Mitra lotus (the client's logo artwork, public/brand/lotus.png).
+ * The Mitra lotus (the client's logo artwork, public/brand/lotus.webp — a 36 KB copy of lotus.png).
  * `tone="gold"` is the faint ornament version used in dividers and watermarks.
  */
 export function LotusMark({ className, tone = 'full' }: { className?: string; tone?: 'full' | 'gold' }) {
   return (
-    <img
-      src="/brand/lotus.png"
-      alt=""
-      aria-hidden="true"
-      draggable={false}
-      className={clsx('select-none', tone === 'gold' && 'opacity-70 saturate-50', className)}
-    />
+    <img src="/brand/lotus.webp" alt="" aria-hidden="true" draggable={false} className={clsx('select-none', tone === 'gold' && 'opacity-70 saturate-50', className)} />
   )
 }
 
@@ -28,7 +22,8 @@ export function Logo({ size = 'md', light, className }: { size?: 'md' | 'lg'; li
         <span className={clsx('block font-display font-bold', light ? 'text-gold-300' : 'text-gold-600', lg ? 'text-5xl' : 'text-[1.6rem]')}>Mitra Events</span>
         <span
           className={clsx(
-            'block font-light lowercase', light ? 'text-white' : 'text-brand-700',
+            'block font-light lowercase',
+            light ? 'text-white' : 'text-brand-700',
             lg ? 'mt-1 text-2xl tracking-[0.18em]' : 'mt-0.5 text-[0.8rem] tracking-[0.22em]',
           )}
         >

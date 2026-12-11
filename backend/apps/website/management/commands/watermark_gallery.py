@@ -9,6 +9,7 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from apps.core.images import delete_variants, make_variants
 from apps.website.models import GalleryImage
 from apps.website.watermark import watermarked
 
@@ -37,7 +38,9 @@ class Command(BaseCommand):
                 backup.write_bytes(original)
             # The same name, so the old unstamped copy is gone and every link to it keeps working.
             storage.delete(name)
+            delete_variants(storage, name)  # the smaller copies show the unstamped photo too
             saved = storage.save(str(Path(name).with_name(stamped.name)), stamped)
+            make_variants(storage, saved)
             GalleryImage.objects.filter(pk=item.pk).update(image=saved, is_watermarked=True, has_logo=True)
             done += 1
         self.stdout.write(self.style.SUCCESS(f"Stamped {done} photo(s); {skipped} skipped. Originals are in {backups}."))
