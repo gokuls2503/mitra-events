@@ -237,6 +237,10 @@ server {
     # Old service addresses, renamed by website migration 0020 — permanent redirects keep Google's ranking and shared links.
     location ~ ^/services/wedding/?\$ { return 301 https://${DOMAIN}/services/wedding-decoration; }
     location ~ ^/services/housewarminggriha-pravesham/?\$ { return 301 https://${DOMAIN}/services/housewarming-griha-pravesham; }
+    # Pages from the previous website that Google still has on file.
+    location ~ ^/about-us/?\$   { return 301 https://${DOMAIN}/about; }
+    location ~ ^/contact-us/?\$ { return 301 https://${DOMAIN}/contact; }
+    location ~ ^/packages/?\$   { return 301 https://${DOMAIN}/services; }
 
     # Prerendered public pages, else real 404 page
     location / {
